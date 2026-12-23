@@ -1,11 +1,11 @@
-// Measures the core in a headless browser: `bun bench/run.ts [chromium|webkit] [thesis|slides] [img] [memory]`.
+// Measures the core in a headless browser: `bun bench/run.ts [chromium|firefox|webkit] [thesis|slides] [img|patch] [memory]`.
 // Results go to docs/round-0.md by hand.
-import { chromium, webkit } from 'playwright-core';
+import { chromium, firefox, webkit } from 'playwright-core';
 import { existsSync, mkdirSync } from 'node:fs';
 import { thesis, slides } from './make-doc.ts';
 
 const args = process.argv.slice(2);
-const kind = args.includes('webkit') ? webkit : chromium;
+const kind = args.includes('firefox') ? firefox : args.includes('webkit') ? webkit : chromium;
 const files = args.includes('slides') ? slides() : thesis();
 const path = args.includes('slides') ? '/main.typ' : '/ch3.typ';
 
@@ -53,7 +53,7 @@ try {
 	const page = await browser.newPage();
 	page.on('pageerror', (e) => console.log('page error', e.message));
 	page.on('console', (m) => m.type() === 'error' && console.log('console', m.text()));
-	await page.goto(`http://127.0.0.1:${server.port}/${args.includes('img') ? '?img' : ''}`);
+	await page.goto(`http://127.0.0.1:${server.port}/${args.includes('img') ? '?img' : args.includes('patch') ? '?patch' : ''}`);
 	const first = await page.evaluate((m) => (window as any).call('init', m), { fonts: FONTS, files, age: Number(process.env.CACHE_AGE ?? 0) });
 	console.log(kind.name(), browser.version(), JSON.stringify(first));
 	if (!first.ok) process.exit(1);
@@ -82,7 +82,7 @@ try {
 			{ path, at, visible: place.page, n, mode }
 		);
 	const show = (name: string, { out, blocked }: { out: any[]; blocked: number }) =>
-		console.log(`${name} (${out.length}): ${stats(out.map((o) => o.total))} | compile ${stats(out.map((o) => o.compile))} | svg ${stats(out.map((o) => o.svg))} | reply ${q(out.map((o) => o.reply), 0.5).toFixed(0)}, draw ${q(out.map((o) => o.draw), 0.5).toFixed(0)}, paint ${q(out.map((o) => o.paint), 0.5).toFixed(0)} | pages changed ${q(out.map((o) => o.changed), 0.5)}, drawn ${out.filter((o) => o.drawn).length} | main thread blocked ≤ ${blocked.toFixed(0)} ms`);
+		console.log(`${name} (${out.length}): ${stats(out.map((o) => o.total))} | compile ${stats(out.map((o) => o.compile))} | svg ${stats(out.map((o) => o.svg))} | reply ${q(out.map((o) => o.reply), 0.5).toFixed(0)}, draw ${q(out.map((o) => o.draw), 0.5).toFixed(0)}, paint ${q(out.map((o) => o.paint), 0.5).toFixed(0)} | pages changed ${q(out.map((o) => o.changed), 0.5)}, drawn ${out.filter((o) => o.drawn).length} | main thread blocked ≤ ${blocked.toFixed(0)} ms | over 200 ms: ${out.flatMap((o, i) => (o.total > 200 ? [`#${i} draw ${o.draw.toFixed(0)} paint ${o.paint.toFixed(0)} reply ${o.reply.toFixed(0)}`] : [])).join('; ') || 'none'}`);
 
 	if (args.includes('memory')) {
 		const mb = async () => ((await page.evaluate(() => (window as any).call('memory'))) / 2 ** 20).toFixed(0);
@@ -95,6 +95,19 @@ try {
 		await run(5, 'type');
 		show('typing', await run(Number(process.env.N ?? 200), 'type'));
 		show('new heading', await run(10, 'heading'));
+		if (args.includes('patch'))
+			console.log('patched page = page drawn afresh, after each of 60 edits:', await page.evaluate(async ({ path, at, visible }) => {
+				const w = window as any;
+				const texts = ['x', ' some words', '\n\n', '$ sum_(i=1)^n i^2 $', '\n\n== Heading\n\n', ' *bold* _it_'];
+				const bad = new Set<string>();
+				for (let i = 0; i < 60; i++) {
+					const t = texts[(i >> 1) % texts.length];
+					await w.edit(path, at, i % 2 ? at + t.length : at, i % 2 ? '' : t, visible);
+					const r = await w.same(visible);
+					if (r !== 'same') bad.add(r);
+				}
+				return bad.size ? [...bad].slice(0, 3) : 'same';
+			}, { path, at, visible: place.page }));
 		const ask = (op: string, m: object = {}) => page.evaluate(([op, m]) => (window as any).call(op, m), [op, m] as const);
 		console.log('completion', JSON.stringify(await ask('complete', { path, pos: at })));
 		console.log('highlight 5,000 characters', JSON.stringify(await ask('highlight', { path, from: 0, to: 5000 })));

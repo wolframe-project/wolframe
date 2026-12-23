@@ -26,8 +26,31 @@ setInterval(() => {
 /** `?img`: as a picture (decoded off the main thread, and nothing in it can run), else inline. */
 const asImage = location.search.includes('img');
 let url = '';
+/** Makes `a` equal to `b`, keeping every element that is the same. */
+function patch(a: Element, b: Element) {
+	if (a.tagName !== b.tagName || !a.children.length || !b.children.length) return void a.replaceWith(b);
+	for (const { name } of [...a.attributes]) if (!b.hasAttribute(name)) a.removeAttribute(name);
+	for (const { namespaceURI, name, value } of [...b.attributes]) if (a.getAttribute(name) !== value) a.setAttributeNS(namespaceURI, name, value);
+	const x = [...a.children], y = [...b.children];
+	let i = 0, j = 0;
+	while (i < x.length && i < y.length && x[i].isEqualNode(y[i])) i++;
+	while (j < x.length - i && j < y.length - i && x[x.length - 1 - j].isEqualNode(y[y.length - 1 - j])) j++;
+	const olds = x.slice(i, x.length - j), news = y.slice(i, y.length - j);
+	if (olds.length === news.length) olds.forEach((o, k) => patch(o, news[k]));
+	else {
+		const before = x[x.length - j] ?? null;
+		for (const o of olds) o.remove();
+		for (const n of news) a.insertBefore(n, before);
+	}
+}
+/** `?patch`: only what changed is replaced. */
+const patching = location.search.includes('patch');
 async function draw(svg: string) {
 	const box = document.getElementById('page')!;
+	if (patching) {
+		const next = new DOMParser().parseFromString(svg, 'image/svg+xml').documentElement;
+		return box.firstElementChild ? patch(box.firstElementChild, next) : box.replaceChildren(next);
+	}
 	if (!asImage) return void (box.innerHTML = svg);
 	const img = new Image();
 	const old = url;
@@ -54,4 +77,18 @@ const blocked = () => {
 	ticks = [];
 	return m;
 };
-Object.assign(window, { call, edit, blocked });
+/** Is what's shown the same as the page drawn afresh? */
+const same = async (page: number) => {
+	const fresh = new DOMParser().parseFromString(await call('svg', { page }), 'image/svg+xml').documentElement;
+	const find = (a: Element, b: Element, at: string): string => {
+		if (a.isEqualNode(b)) return 'same';
+		for (let i = 0; i < Math.max(a.children.length, b.children.length); i++) {
+			if (!a.children[i] || !b.children[i]) return `${at}: ${a.children.length} children, should be ${b.children.length}`;
+			if (!a.children[i].isEqualNode(b.children[i])) return find(a.children[i], b.children[i], `${at}/${a.children[i].tagName}[${i}]`);
+		}
+		const show = (e: Element) => [...e.attributes].map((x) => `${x.namespaceURI ?? ''}|${x.name}=${x.value.slice(0, 60)}`).join(' ');
+		return `${at}: ${show(a)} <> ${show(b)}`;
+	};
+	return find(document.getElementById('page')!.firstElementChild!, fresh, 'svg');
+};
+Object.assign(window, { call, edit, blocked, same });

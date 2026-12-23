@@ -14,11 +14,15 @@ Commonplace is single-user: whoever passes Authelia can reach mail, calendar and
 - **Authelia in front of it provides the accounts**; Wolframe has no login, registration or passwords
 - Own packages have a **namespace of their own, `@wolframe/…`**
 - The code lives in `../wolframe`
+- Browsers: **Firefox first, then Chrome**. Safari and the iPad are not a goal
+- Commonplace's search finds titles **and the text inside documents**
+- History is kept forever, so co-writers can also read text that was deleted earlier
+- The admin can get any document, but **only as a compressed archive to download**: no opening, editing or taking over
 
 **Proposed by Claude (veto while reading)**
 - Fresh start in the Wolframe repo on Commonplace's stack; Monaco, Postgres, Drizzle and better-auth go
 - A document is one item containing its files, and is the unit of sharing
-- Everyone Authelia lets in may create documents; there is no special owner
+- Everyone Authelia lets in may create documents; the admin's only extra right is the archive download
 - The namespace is one for the whole server and can be changed (`PACKAGE_NAMESPACE`, default `wolframe`)
 - "Release" freezes a package version and offers it to everyone signed in; before that, only people the package is shared with can use it
 
@@ -42,7 +46,7 @@ CodeMirror ⇄ Y.Doc ── POST ────▶ access check → update log    
    │          ▲ └──── SSE ◀───── other people's edits, cursors       GET /api/list (token)
    ▼          │ IndexedDB copy   text projection → FTS, backup       → docs `typst_docs`
 Worker: Rust core (WASM)         /packages (Universe cache, @wolframe)
-   → pages (SVG), errors, completion, PDF
+   → pages (SVG, patched into the page), errors, completion, PDF
 ```
 
 **Repo**: `wolframe-project/wolframe`, new branch `next` from an empty tree (`dev` stays as it is). **All work happens in `../wolframe`**, i.e. `/Users/markushamacher/Documents/Programmierung/Personal/wolframe`, beside `commonplace`. The core moves in as `core/`, so one commit covers both sides of its interface. Commonplace code that is copied over (AGPL) goes into this MIT repo by Markus's decision as its author.
@@ -99,8 +103,9 @@ Pictures, fonts and PDFs are blobs by content hash in `DATA_DIR/blobs`. The nigh
 - In production the server **refuses to start without `PROXY_SECRET`**.
 - One function, `access(user, doc) → 'owner' | 'write' | 'read' | null`, is called by every document route: files, updates, events, blobs, packages. `null` answers 404, so nobody learns what exists.
 - An open event stream is closed as soon as its user is removed from the document. Wolframe isn't told when an Authelia account is disabled, so a stream also ends after 5 minutes and reconnects, which passes Authelia again.
-- One exception to all this: `GET /api/list` (for Commonplace) checks only its own token, and answers nothing else.
+- One exception to all this: `GET /api/list` and `GET /api/search` (for Commonplace) check only their own token, and only read.
 - **Before the first co-writer gets an account**: restrict the Authelia rules of Commonplace, and of every other service behind the same Authelia, to Markus. Commonplace's README describes a rule without a user, which lets every account in.
+- **Admin** (`ADMIN_USER`, an Authelia name; unset = nobody): a page listing every document's title, owner and last edit, each with "Download archive" (ZIP of the current files, without history). It is a route of its own that checks for the admin; `access()` doesn't know the admin, so no other route opens up. If an owner leaves, the ZIP is imported as a new document. Each download is written to the server's log.
 - Only the owner shares, deletes and releases. Sharing means typing an Authelia name; names seen before are suggested.
 - Links in the preview open only for `http(s)` and `mailto`; a CSP covers the rest, since co-writers' content is drawn as SVG.
 
@@ -143,6 +148,8 @@ Document list, file list (new, rename, move, upload, drop), editor, preview, err
 
 **2. Commonplace connection.**
 - Wolframe: `GET /api/list?user=` with its own bearer token, read-only, returning id, title, address and last edit. Commonplace calls it over the Docker network, past Authelia.
+- Wolframe: `GET /api/search?user=&q=`, same token: hits in title and text among the documents that user can open, as id, title, address and an escaped snippet.
+- Commonplace's search asks it live through the module's server `search` hook, so no text is copied. That hook (`ServerModule.search`) is synchronous today and has to allow a promise. If Wolframe doesn't answer within about 300 ms, titles from `typst_docs` are still found.
 - Commonplace: module `typst` in `src/modules/registry.ts`, with
   - page `src/routes/(app)/typst`: documents by project, opened in Wolframe
   - `nav`, `search`, `projectSections`, and `init` for a sync every 5 minutes and on opening the page
@@ -165,7 +172,7 @@ Commonplace itself isn't touched before round 2. The uncommitted iPad changes th
 
 ## Risks
 
-- **Preview speed on long documents** is unmeasured; round 0 exists for that.
+- **Preview speed on long documents**: measured in round 0 and good in Firefox and Chrome, **if only the changed parts of a page are replaced**. Replacing whole pages froze Firefox for about half a second every 100 to 200 edits.
 - **Typst upgrades** change Rust interfaces each release. Keeping all Typst code behind the interface above limits this to `core/`.
 - **Size of the WASM download**: measured in round 0, compressed and cached.
 - **Two people offline in the same paragraph** merge without conflicts, but the sentence may need a human look. That is how Yjs works.
@@ -173,14 +180,7 @@ Commonplace itself isn't touched before round 2. The uncommitted iPad changes th
 ## Verification
 
 - **Core**: `cargo test`, ported from the existing tests, plus binary files, emoji positions, resolution of `@preview` and `@wolframe`, PDF starts with `%PDF`.
-- **Server** (`bun test`): every route against every role, including "no role → 404"; start refused without `PROXY_SECRET`; `Remote-User` without the secret gets 401; an unreleased package is refused to people without access; snapshot plus later updates gives the same text as all updates; list route refuses a wrong token.
+- **Server** (`bun test`): every route against every role, including "no role → 404"; start refused without `PROXY_SECRET`; `Remote-User` without the secret gets 401; an unreleased package is refused to people without access; snapshot plus later updates gives the same text as all updates; list and search routes refuse a wrong token and never show documents of others; the admin gets the archive and 404 everywhere else, others get 404 for it.
 - **Sync**: two `Y.Doc`s with random edits and dropped connections end up equal, also after a server restart.
-- **In the browser** (headless Chromium + playwright-core, scratch `DATA_DIR`): type → preview changes; error → jump; upload a picture; import a package; export PDF; two sessions with different `Remote-User` write together; removing one cuts them off at once.
+- **In the browser** (headless Firefox and Chromium + playwright-core, scratch `DATA_DIR`): type → preview changes; error → jump; upload a picture; import a package; export PDF; two sessions with different `Remote-User` write together; removing one cuts them off at once.
 - **Commonplace**: `bun run check && bun test && bun run build` (with a scratch `DATA_DIR`), and all pages still work with Wolframe stopped.
-
-## Open questions for Markus (none blocks round 0)
-
-1. **Search from Commonplace**: titles only, as designed, or also the text inside documents? The latter would have Commonplace ask Wolframe live, so no text is copied.
-2. **History**: kept forever, as designed? Then co-writers can also read text that was deleted earlier.
-3. **An owner who leaves**: should owners be able to hand a document over, and should Markus be able to take over any document as admin?
-4. **Weakest device** that must feel fast: only the Mac with a Chromium browser, or also Safari and the iPad? Round 0 (`docs/round-0.md`) met the goal in Chromium only.

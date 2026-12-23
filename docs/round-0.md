@@ -25,3 +25,22 @@ Measured with `bun bench/run.ts` on an M2 Pro (16 GB), headless Chromium 161 and
 - Completion took 1–2 ms and highlighting 5,000 characters under 1 ms in Chromium, both in the worker.
 
 The other machine load during the measurements was moderate (load average 7–11 on 10 cores), so quiet-machine figures may be a little better.
+
+## Firefox, and patching pages (later the same day)
+
+Markus writes in **Firefox first, then Chrome**; Safari and the iPad aren't a goal. Playwright's headless Firefox 162.0.1 (his own is 162.0.1 too), same machine and documents.
+
+**Both browsers meet the goal, if only the changed parts of a page are replaced** (`patch()` in `bench/page.ts`, `bun bench/run.ts firefox thesis patch`). Median / 95th percentile / slowest, in ms:
+
+| | Firefox, whole page replaced | Firefox, patched | Chromium, patched |
+|---|---|---|---|
+| Thesis, typing | 94 / 111 / 554 (n=200) | 58 / 65 / 145 (n=250) | 50 / 54 / 56 (n=200) |
+| … a new heading there and back (n=20) | 93 / 120 / 120 | 93 / 115 / 115 | 65 / 82 / 82 |
+| Touying deck, typing (n=100) | 40 / 44 / 45 | 37 / 43 / 43 | not measured |
+| … a new slide there and back (n=20) | 106 / 410 / 410 | 104 / 407 / 407 | not measured |
+| Longest block of the main thread, thesis typing | 463 | 92 | 21 |
+
+- **Replacing the whole page froze Firefox for about half a second** in each of six runs of 200–250 edits, as inline SVG and as `<img>`. Presumably it was collecting the thrown-away elements; with patching it didn't happen in any of three runs of 250.
+- A new slide is over 200 ms only the first time (about 400 ms, all of it compiling, in the worker).
+- The patched page was identical to one drawn afresh after each of 60 edits (text, formulas, headings, markup), in Firefox (thesis and deck) and Chromium (thesis).
+- First compile of the thesis: about 550 ms. WASM memory: 123 MB at the start, 198 MB from 100 to 1,000 edits.
