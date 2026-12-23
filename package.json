@@ -1,0 +1,14 @@
+{
+	"name": "wolframe",
+	"version": "0.1.0",
+	"private": true,
+	"license": "MIT",
+	"type": "module",
+	"scripts": {
+		"core": "scripts/build-core.sh",
+		"bench": "bun bench/run.ts"
+	},
+	"devDependencies": {
+		"playwright-core": "^1.56.0"
+	}
+}

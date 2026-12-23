@@ -7,3 +7,4 @@ core/pkg/
 static/fonts/
 .DS_Store
 .env
+bench/.cache/

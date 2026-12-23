@@ -48,6 +48,10 @@ impl WasmCore {
     pub fn set_main(&mut self, path: &str) -> Result<(), JsValue> {
         self.0.set_main(path).map_err(err)
     }
+    #[wasm_bindgen(js_name = setCacheAge)]
+    pub fn set_cache_age(&mut self, compiles: usize) {
+        self.0.set_cache_age(compiles);
+    }
     #[wasm_bindgen(js_name = retryPackages)]
     pub fn retry_packages(&mut self) {
         self.0.retry_packages();

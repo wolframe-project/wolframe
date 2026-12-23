@@ -1,0 +1,27 @@
+# Round 0: measurements (2026-12-23)
+
+Question: is Typst in the browser fast enough to build the editor on it? Goal: under 200 ms from a keystroke to the visible page updated, typing never blocked, memory level after 1,000 edits.
+
+**Chromium: yes. WebKit (the engine of Safari and every iPad browser): no, about 480–560 ms.**
+
+Measured with `bun bench/run.ts` on an M2 Pro (16 GB), headless Chromium 161 and Playwright's WebKit 27.2. Each time runs from sending one edit to the worker until the page has been painted. Median / 95th percentile / slowest, in ms.
+
+| | Chromium | WebKit |
+|---|---|---|
+| Thesis (60 pages, 6 files), typing in chapter 3 | 68 / 83 / 135 (n=200) | 559 / 689 / 1093 (n=200) |
+| … a new heading there and back (outline, 9 pages change) | 61 / 83 / 83 (n=20) | 474 / 707 / 707 (n=20) |
+| Touying deck (76 pages), typing | 50 / 51 / 53 (n=200) | 219 / 293 / 381 (n=60) |
+| … a new slide there and back (all pages change) | 91 / 351 / 351 (n=20) | 422 / 1913 / 1913 (n=20) |
+| First compile of the thesis | about 600 | 2,800–8,100 |
+| Longest block of the main thread, thesis | 39 | 358 |
+| PDF of the thesis | 121 | 468 |
+
+- WebKit thesis typing (n=200) and PDF were measured with a cache age of 10, the rest of WebKit's figures with 10 or 2. Three short runs (n=20) with 2 gave medians of 473–498.
+- **Where WebKit's time goes**: compiling about 210 ms (Chromium 35), drawing and painting the page about 260 ms (Chromium 26).
+- **WebKit was unreliable here**: some runs didn't finish in the time given, one not even its first compile in 45 s. Not explained yet. This is Playwright's headless build, not Safari, so Safari itself has to be measured before drawing conclusions about it.
+- **Pages as `<img>`** instead of inline SVG: no gain in Chromium (median 88 against 80 in runs back to back), and the WebKit run didn't finish.
+- **Memory** (Chromium, thesis): 123 MB at the start, 198 MB after 500 and after 1,000 edits. Typst's cache decides this: kept for 10 compiles it was 499 MB, for 5 it was 311 MB; 2 was no slower, so 2 is the default.
+- **Download**: 27.6 MB of WASM, 10.2 MB with gzip, 8.3 MB with brotli; once, then cached.
+- Completion took 1–2 ms and highlighting 5,000 characters under 1 ms in Chromium, both in the worker.
+
+The other machine load during the measurements was moderate (load average 7–11 on 10 cores), so quiet-machine figures may be a little better.

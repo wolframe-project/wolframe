@@ -183,4 +183,4 @@ Commonplace itself isn't touched before round 2. The uncommitted iPad changes th
 1. **Search from Commonplace**: titles only, as designed, or also the text inside documents? The latter would have Commonplace ask Wolframe live, so no text is copied.
 2. **History**: kept forever, as designed? Then co-writers can also read text that was deleted earlier.
 3. **An owner who leaves**: should owners be able to hand a document over, and should Markus be able to take over any document as admin?
-4. **Weakest device** that must feel fast: only the Mac, or also the iPad's browser?
+4. **Weakest device** that must feel fast: only the Mac with a Chromium browser, or also Safari and the iPad? Round 0 (`docs/round-0.md`) met the goal in Chromium only.

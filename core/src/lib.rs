@@ -27,8 +27,8 @@ pub use ide::{Completion, Highlight, Hover, Jump, Place, Target};
 use packages::Packages;
 pub use packages::Fetch;
 
-/// What nobody has used for this many compiles is dropped from Typst's cache.
-const CACHE_AGE: usize = 10;
+/// See `set_cache_age`.
+const CACHE_AGE: usize = 2;
 
 pub struct Core {
     library: LazyHash<Library>,
@@ -41,6 +41,7 @@ pub struct Core {
     doc: Option<PagedDocument>,
     /// Milliseconds since 1970, and the minutes local time is ahead of UTC.
     now: Option<(i64, i32)>,
+    cache_age: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -95,6 +96,7 @@ impl Core {
             packages: Packages::new(fetch),
             doc: None,
             now: None,
+            cache_age: CACHE_AGE,
         }
     }
 
@@ -126,6 +128,11 @@ impl Core {
         self.now = Some((millis, offset_minutes));
     }
 
+    /// Results that weren't used for this many compiles are dropped: fewer = less memory.
+    pub fn set_cache_age(&mut self, compiles: usize) {
+        self.cache_age = compiles;
+    }
+
     /// Packages that couldn't be fetched are asked for again at the next compile.
     pub fn retry_packages(&mut self) {
         self.packages.forget_failed();
@@ -153,7 +160,7 @@ impl Core {
         if ok {
             self.doc = doc;
         }
-        comemo::evict(CACHE_AGE);
+        comemo::evict(self.cache_age);
         Compiled { ok, pages: self.pages(), diagnostics }
     }
 
