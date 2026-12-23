@@ -1,0 +1,212 @@
+//! Typst for the Wolframe editor: files in, pages, diagnostics and editor help out.
+//!
+//! `Core` is plain Rust (tested natively); `wasm.rs` hands it to JavaScript. Paths are absolute
+//! within the document ("/ch1.typ"), positions are UTF-16 offsets as in CodeMirror and Yjs.
+
+mod files;
+mod ide;
+mod packages;
+#[cfg(target_arch = "wasm32")]
+mod wasm;
+mod world;
+
+use std::collections::HashMap;
+use std::ops::Range;
+
+use serde::Serialize;
+use typst::diag::{Severity, SourceDiagnostic};
+use typst::foundations::Bytes;
+use typst::syntax::{DiagSpan, FileId, RootedPath, VirtualPath, VirtualRoot};
+use typst::text::{Font, FontBook};
+use typst::utils::LazyHash;
+use typst::{Library, LibraryExt, World, WorldExt};
+use typst_layout::PagedDocument;
+
+use files::File;
+pub use ide::{Completion, Highlight, Hover, Jump, Place, Target};
+use packages::Packages;
+pub use packages::Fetch;
+
+/// What nobody has used for this many compiles is dropped from Typst's cache.
+const CACHE_AGE: usize = 10;
+
+pub struct Core {
+    library: LazyHash<Library>,
+    book: LazyHash<FontBook>,
+    fonts: Vec<Font>,
+    files: HashMap<FileId, File>,
+    main: FileId,
+    packages: Packages,
+    /// The last one that compiled: an error in the text leaves it in place.
+    doc: Option<PagedDocument>,
+    /// Milliseconds since 1970, and the minutes local time is ahead of UTC.
+    now: Option<(i64, i32)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct PageInfo {
+    /// Changes when the page looks different: only then is it worth drawing again.
+    pub hash: String,
+    /// In pt.
+    pub width: f64,
+    pub height: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Diagnostic {
+    pub severity: &'static str,
+    pub message: String,
+    pub hints: Vec<String>,
+    /// "/ch1.typ", or "@preview/name:1.0.0/lib.typ" inside a package.
+    pub path: Option<String>,
+    pub from: usize,
+    pub to: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Compiled {
+    pub ok: bool,
+    /// Of the last document that compiled.
+    pub pages: Vec<PageInfo>,
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+/// A path of the document as Typst's file id.
+fn file_id(path: &str) -> Result<FileId, String> {
+    let path = VirtualPath::new(path).map_err(|e| format!("{path}: {e}"))?;
+    Ok(RootedPath::new(VirtualRoot::Project, path).intern())
+}
+
+fn path_of(id: FileId) -> String {
+    match id.root() {
+        VirtualRoot::Project => id.vpath().get_with_slash().to_string(),
+        VirtualRoot::Package(spec) => format!("{spec}{}", id.vpath().get_with_slash()),
+    }
+}
+
+impl Core {
+    pub fn new(fetch: Fetch) -> Self {
+        Self {
+            library: LazyHash::new(Library::default()),
+            book: LazyHash::new(FontBook::new()),
+            fonts: vec![],
+            files: HashMap::new(),
+            main: file_id("/main.typ").expect("a valid path"),
+            packages: Packages::new(fetch),
+            doc: None,
+            now: None,
+        }
+    }
+
+    /// A font file (a collection has several).
+    pub fn add_font(&mut self, data: Vec<u8>) {
+        self.fonts.extend(Font::iter(Bytes::new(data)));
+        self.book = LazyHash::new(FontBook::from_fonts(&self.fonts));
+    }
+
+    pub fn set_file(&mut self, path: &str, data: Vec<u8>) -> Result<(), String> {
+        let id = file_id(path)?;
+        self.files.insert(id, File::new(id, data));
+        Ok(())
+    }
+
+    pub fn remove_file(&mut self, path: &str) {
+        if let Ok(id) = file_id(path) {
+            self.files.remove(&id);
+        }
+    }
+
+    /// The file that is compiled (it may be missing: compiling says so).
+    pub fn set_main(&mut self, path: &str) -> Result<(), String> {
+        self.main = file_id(path)?;
+        Ok(())
+    }
+
+    pub fn set_now(&mut self, millis: i64, offset_minutes: i32) {
+        self.now = Some((millis, offset_minutes));
+    }
+
+    /// Packages that couldn't be fetched are asked for again at the next compile.
+    pub fn retry_packages(&mut self) {
+        self.packages.forget_failed();
+    }
+
+    pub fn text(&self, path: &str) -> Option<String> {
+        Some(self.files.get(&file_id(path).ok()?)?.text()?.to_string())
+    }
+
+    /// Replaces the text between two positions.
+    pub fn edit(&mut self, path: &str, from: usize, to: usize, text: &str) -> Result<(), String> {
+        let file = self.files.get_mut(&file_id(path)?).ok_or_else(|| format!("{path}: no such file"))?;
+        file.edit(from, to, text).map_err(|e| format!("{path}: {e}"))
+    }
+
+    pub fn compile(&mut self) -> Compiled {
+        let result = typst::compile::<PagedDocument>(&*self);
+        let (doc, errors) = match result.output {
+            Ok(doc) => (Some(doc), Default::default()),
+            Err(errors) => (None, errors),
+        };
+        let diagnostics =
+            errors.iter().chain(&result.warnings).map(|d| self.diagnostic(d)).collect();
+        let ok = doc.is_some();
+        if ok {
+            self.doc = doc;
+        }
+        comemo::evict(CACHE_AGE);
+        Compiled { ok, pages: self.pages(), diagnostics }
+    }
+
+    fn pages(&self) -> Vec<PageInfo> {
+        let Some(doc) = &self.doc else { return vec![] };
+        doc.pages()
+            .iter()
+            .map(|p| PageInfo {
+                hash: format!("{:032x}", typst::utils::hash128(p)),
+                width: p.frame.width().to_pt(),
+                height: p.frame.height().to_pt(),
+            })
+            .collect()
+    }
+
+    /// A page as SVG, counted from 0.
+    pub fn page_svg(&self, page: usize) -> Option<String> {
+        Some(typst_svg::svg(self.doc.as_ref()?.pages().get(page)?, &Default::default()))
+    }
+
+    /// The last document that compiled.
+    pub fn pdf(&self) -> Result<Vec<u8>, String> {
+        let doc = self.doc.as_ref().ok_or("nothing has compiled yet")?;
+        typst_pdf::pdf(doc, &Default::default()).map_err(|errors| {
+            errors.iter().map(|e| e.message.as_str()).collect::<Vec<_>>().join("; ")
+        })
+    }
+
+    fn diagnostic(&self, d: &SourceDiagnostic) -> Diagnostic {
+        // An error inside a package is shown where the document calls it, if it does
+        let inside = |s: &DiagSpan| s.id().is_some_and(|id| *id.root() == VirtualRoot::Project);
+        let span = std::iter::once(d.span)
+            .chain(d.trace.iter().map(|t| t.span.into()))
+            .find(inside)
+            .unwrap_or(d.span);
+        let range = self.utf16_range(span);
+        Diagnostic {
+            severity: match d.severity {
+                Severity::Error => "error",
+                Severity::Warning => "warning",
+            },
+            message: d.message.to_string(),
+            hints: d.hints.iter().map(|h| h.v.to_string()).collect(),
+            path: span.id().map(path_of),
+            from: range.as_ref().map_or(0, |r| r.start),
+            to: range.map_or(0, |r| r.end),
+        }
+    }
+
+    fn utf16_range(&self, span: DiagSpan) -> Option<Range<usize>> {
+        let range = self.range(span)?;
+        // (a file of a package, too; not text: no positions)
+        let bytes = self.file(span.id()?).ok()?;
+        files::to_utf16(std::str::from_utf8(&bytes).ok()?, range)
+    }
+}
