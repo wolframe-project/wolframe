@@ -1,0 +1,421 @@
+import 'fake-indexeddb/auto';
+import { afterEach, describe, expect, test } from 'bun:test';
+import * as Y from 'yjs';
+import { addText, files } from '../src/lib/project.ts';
+import { copies, openDoc, type Sync } from '../src/lib/sync.ts';
+
+/** Repeatable randomness. */
+const random = (seed: number) => () => {
+	seed = (seed + 0x6d2b79f5) | 0;
+	let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+	t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+	return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+};
+
+/** The server's side of one document, with everything that can go wrong on the way. */
+class Fake {
+	doc = new Y.Doc();
+	log: { data: Uint8Array; client: string | null }[] = [];
+	streams = new Set<Events>();
+	/** Called per request: a status to answer instead, 'lost' (never arrives), 'late' (arrives, the
+	 *  answer is lost) or 'twice'. */
+	trouble: (method: string, path: string) => number | 'lost' | 'late' | 'twice' | null = () => null;
+	role = 'owner';
+	requests: string[] = [];
+
+	constructor() {
+		addText(this.doc, 'main.typ', 'start');
+		this.log.push({ data: Y.encodeStateAsUpdate(this.doc), client: null });
+	}
+	get text() {
+		return files(this.doc)[0].text!;
+	}
+	/** An edit from elsewhere. */
+	edit(fn: (t: Y.Text) => void) {
+		const sv = Y.encodeStateVector(this.doc);
+		fn(this.text);
+		this.store(Y.encodeStateAsUpdate(this.doc, sv), null);
+	}
+	store(data: Uint8Array, client: string | null) {
+		this.log.push({ data, client });
+		for (const s of this.streams) if (s.client !== client) s.send(this.log.length, data);
+	}
+	fetch = async (url: string, init: RequestInit = {}): Promise<Response> => {
+		const u = new URL(url, 'http://x');
+		const method = init.method ?? 'GET';
+		this.requests.push(`${method} ${u.pathname.split('/').pop()}`);
+		const t = this.trouble(method, u.pathname);
+		await Bun.sleep(0);
+		if (t === 'lost') throw new TypeError('network');
+		if (typeof t === 'number')
+			return new Response(null, {
+				status: t,
+				headers: t === 302 ? { location: 'https://auth' } : {}
+			});
+		let r = this.answer(method, u, init);
+		if (t === 'twice') r = this.answer(method, u, init);
+		if (t === 'late') throw new TypeError('network');
+		return r;
+	};
+	answer(method: string, u: URL, init: RequestInit) {
+		if (u.pathname.endsWith('/state')) {
+			const sv = u.searchParams.get('sv');
+			return Response.json({
+				update: Y.encodeStateAsUpdate(
+					this.doc,
+					sv ? Uint8Array.fromBase64(sv) : undefined
+				).toBase64(),
+				sv: Y.encodeStateVector(this.doc).toBase64(),
+				seq: this.log.length,
+				role: this.role
+			});
+		}
+		if (method === 'POST' && this.role === 'read') return new Response(null, { status: 403 });
+		let change: Uint8Array | null = null;
+		const before = Y.encodeStateAsUpdate(this.doc);
+		this.doc.once('update', (x: Uint8Array) => (change = x));
+		Y.applyUpdate(this.doc, init.body as Uint8Array);
+		if (this.doc.store.pendingStructs || this.doc.store.pendingDs) {
+			this.doc = new Y.Doc();
+			Y.applyUpdate(this.doc, before);
+			return new Response(null, { status: 409 });
+		}
+		if (change) this.store(change, u.searchParams.get('client'));
+		return Response.json({ seq: change ? this.log.length : null });
+	}
+	cut() {
+		for (const s of [...this.streams]) s.fail();
+	}
+	Events = ((server: Fake) =>
+		class extends Events {
+			constructor(url: string) {
+				super(url, server);
+			}
+		})(this);
+}
+class Events extends EventTarget {
+	client: string | null;
+	constructor(
+		url: string,
+		public server: Fake
+	) {
+		super();
+		const q = new URL(url, 'http://x').searchParams;
+		this.client = q.get('client');
+		const after = Number(q.get('after'));
+		server.streams.add(this);
+		if (after > server.log.length) queueMicrotask(() => this.dispatchEvent(new Event('resync')));
+		server.log
+			.slice(after)
+			.forEach((e, i) => e.client !== this.client && this.send(after + i + 1, e.data));
+	}
+	send(seq: number, data: Uint8Array) {
+		setTimeout(() => {
+			if (this.server.streams.has(this))
+				this.dispatchEvent(
+					new MessageEvent('message', { data: data.toBase64(), lastEventId: String(seq) })
+				);
+		});
+	}
+	fail() {
+		this.close();
+		this.dispatchEvent(new Event('error'));
+	}
+	close() {
+		this.server.streams.delete(this);
+	}
+}
+
+let opened: Sync[] = [];
+let n = 0;
+const fresh = () => `doc${++n}`;
+async function open(server: Fake, id: string, user = 'ana') {
+	const s = openDoc(user, id, {
+		fetch: server.fetch,
+		EventSource: server.Events as unknown as typeof EventSource,
+		tempo: 0.01
+	});
+	opened.push(s);
+	await s.loaded;
+	return s;
+}
+afterEach(async () => {
+	await Promise.all(opened.map((s) => s.close()));
+	opened = [];
+});
+async function until(what: () => unknown, ms = 3000) {
+	const end = Date.now() + ms;
+	while (!what()) {
+		if (Date.now() > end) throw new Error(`waited in vain for ${what}`);
+		await Bun.sleep(2);
+	}
+}
+const text = (s: Sync) => files(s.doc)[0]?.text as Y.Text;
+const saved = (s: Sync) => until(() => s.status === 'saved');
+
+describe('the usual way', () => {
+	test('gets the document, sends edits, hears of others', async () => {
+		const server = new Fake();
+		const s = await open(server, fresh());
+		await saved(s);
+		expect(text(s).toString()).toBe('start');
+		text(s).insert(5, '!');
+		expect(s.status).toBe('saving');
+		await saved(s);
+		expect(server.text.toString()).toBe('start!');
+		server.edit((t) => t.insert(0, '> '));
+		await until(() => text(s).toString() === '> start!');
+	});
+	test('typing is sent together, not letter by letter', async () => {
+		const server = new Fake();
+		const s = await open(server, fresh());
+		await saved(s);
+		const before = server.log.length;
+		for (const c of 'hello') text(s).insert(0, c);
+		await saved(s);
+		expect(server.log.length).toBe(before + 1);
+	});
+	test('someone who may only read sends nothing', async () => {
+		const server = new Fake();
+		server.role = 'read';
+		const s = await open(server, fresh());
+		await saved(s);
+		expect(s.role).toBe('read');
+		expect(server.requests.filter((r) => r.startsWith('POST'))).toEqual([]);
+	});
+});
+
+describe('trouble', () => {
+	test('200 rounds of random trouble: both sides end equal', async () => {
+		for (const seed of [1, 2, 3, 4]) {
+			const r = random(seed);
+			const server = new Fake();
+			const id = fresh();
+			const clients = [await open(server, id), await open(server, id, 'ben')];
+			server.trouble = () =>
+				r() < 0.45
+					? (['lost', 'late', 'twice', 500, 502, 401, 302, 409] as const)[Math.floor(r() * 8)]
+					: null;
+			for (let i = 0; i < 50; i++) {
+				for (const c of clients) {
+					const t = text(c);
+					if (!t) continue; // nothing arrived yet
+					const at = Math.floor(r() * (t.length + 1));
+					if (r() < 0.35 && t.length > at) t.delete(at, Math.min(3, t.length - at));
+					else t.insert(at, String.fromCharCode(97 + Math.floor(r() * 26)));
+				}
+				if (r() < 0.2) server.edit((t) => t.insert(0, '#'));
+				if (r() < 0.1) server.cut();
+				await Bun.sleep(r() < 0.5 ? 0 : 4);
+			}
+			server.trouble = () => null;
+			for (const c of clients) c.retry();
+			const all = () => [server.text, ...clients.map(text)].map((t) => t.toString());
+			await until(() => clients.every((c) => c.status === 'saved') && new Set(all()).size === 1);
+			expect(server.text.length).toBeGreaterThan(5);
+		}
+	}, 30_000);
+	test('offline: says so, keeps the edits, and sends them later, deletions too', async () => {
+		const server = new Fake();
+		const s = await open(server, fresh());
+		await saved(s);
+		server.trouble = () => 'lost';
+		text(s).delete(0, 2);
+		await until(() => s.status === 'offline');
+		expect(server.text.toString()).toBe('start');
+		server.trouble = () => null;
+		s.retry();
+		await saved(s);
+		expect(server.text.toString()).toBe('art');
+	});
+	test('typed and closed at once: the next opening sends it', async () => {
+		const server = new Fake();
+		const id = fresh();
+		const s = await open(server, id);
+		await saved(s);
+		server.trouble = () => 'lost';
+		text(s).insert(0, 'last ');
+		text(s).delete(9, 1);
+		await s.close();
+		expect(server.text.toString()).toBe('start');
+		server.trouble = () => null;
+		const again = await open(server, id);
+		expect(text(again).toString()).toBe('last star');
+		await saved(again);
+		expect(server.text.toString()).toBe('last star');
+	});
+	test('a deletion alone, made offline before closing, arrives', async () => {
+		const server = new Fake();
+		const id = fresh();
+		const s = await open(server, id);
+		await saved(s);
+		server.trouble = () => 'lost';
+		text(s).delete(0, 1);
+		await s.close();
+		server.trouble = () => null;
+		await saved(await open(server, id));
+		expect(server.text.toString()).toBe('tart');
+	});
+	for (const status of [302, 401])
+		test(`${status}: asks to sign in, loses nothing, goes on afterwards`, async () => {
+			const server = new Fake();
+			const s = await open(server, fresh());
+			await saved(s);
+			server.trouble = () => status;
+			text(s).insert(0, 'x');
+			await until(() => s.status === 'signin');
+			text(s).insert(0, 'y');
+			await Bun.sleep(20);
+			expect(s.status).toBe('signin');
+			server.trouble = () => null;
+			s.retry();
+			await saved(s);
+			expect(server.text.toString()).toBe('yxstart');
+		});
+	for (const status of [403, 404])
+		test(`${status}: refused, with the text still there and known as unsent`, async () => {
+			const server = new Fake();
+			const id = fresh();
+			const s = await open(server, id);
+			await saved(s);
+			server.trouble = () => status;
+			text(s).insert(0, 'mine ');
+			await until(() => s.status === 'refused');
+			expect(text(s).toString()).toBe('mine start');
+			expect(s.unsent).toBe(true);
+			await s.close();
+			expect(await copies('ana')).toContainEqual({ id, dirty: true });
+		});
+	test('a refused copy with nothing unsent is deleted', async () => {
+		const server = new Fake();
+		const id = fresh();
+		const s = await open(server, id);
+		await saved(s);
+		server.trouble = () => 404;
+		server.cut();
+		await until(() => s.status === 'refused');
+		expect(s.unsent).toBe(false);
+		await s.close();
+		expect((await copies('ana')).some((c) => c.id === id)).toBe(false);
+	});
+	test('a server restored from an older backup gets everything back', async () => {
+		const server = new Fake();
+		const s = await open(server, fresh());
+		await saved(s);
+		const old = Y.encodeStateAsUpdate(server.doc);
+		text(s).insert(5, ' one');
+		await saved(s);
+		server.doc = new Y.Doc();
+		Y.applyUpdate(server.doc, old);
+		server.log.length = 1;
+		text(s).insert(9, ' two');
+		await until(() => server.text.toString() === 'start one two');
+		await saved(s);
+	});
+	test('restored from a backup while nobody types', async () => {
+		const server = new Fake();
+		const s = await open(server, fresh());
+		await saved(s);
+		const old = Y.encodeStateAsUpdate(server.doc);
+		text(s).insert(5, ' one');
+		await saved(s);
+		server.doc = new Y.Doc();
+		Y.applyUpdate(server.doc, old);
+		server.log.length = 1;
+		server.cut();
+		await until(() => server.text.toString() === 'start one');
+	});
+});
+
+describe('copies in the browser', () => {
+	test('another user on the same browser gets nothing of it', async () => {
+		const server = new Fake();
+		const id = fresh();
+		const s = await open(server, id);
+		await saved(s);
+		server.trouble = () => 'lost';
+		text(s).insert(0, 'private ');
+		await s.close();
+		const other = await open(server, id, 'ben');
+		expect(files(other.doc)).toEqual([]);
+		expect((await copies('ben')).find((c) => c.id === id)?.dirty).toBe(false);
+		expect((await copies('ana')).find((c) => c.id === id)?.dirty).toBe(true);
+	});
+	test('sent copies are not dirty', async () => {
+		const server = new Fake();
+		const id = fresh();
+		const s = await open(server, id);
+		await saved(s);
+		text(s).insert(0, 'x');
+		await until(() => s.unsent);
+		await saved(s);
+		await s.close();
+		expect((await copies('ana')).find((c) => c.id === id)?.dirty).toBe(false);
+	});
+	test('a second tab that sent its copy does not hide what the first still has', async () => {
+		const [cut, reachable] = [new Fake(), new Fake()];
+		const id = fresh();
+		const first = await open(cut, id);
+		await saved(first);
+		cut.trouble = () => 'lost';
+		text(first).insert(0, 'x');
+		await until(() => first.status === 'offline');
+		const second = await open(reachable, id);
+		await saved(second);
+		await second.close();
+		text(first).insert(0, 'y');
+		await first.close();
+		expect((await copies('ana')).find((c) => c.id === id)?.dirty).toBe(true);
+	});
+	test('the first tab types on while the second is sending: still marked', async () => {
+		const [cut, reachable] = [new Fake(), new Fake()];
+		const id = fresh();
+		const first = await open(cut, id);
+		await saved(first);
+		cut.trouble = () => 'lost';
+		text(first).insert(0, 'x');
+		await until(() => first.status === 'offline');
+		reachable.trouble = () => 'lost';
+		const second = await open(reachable, id); // has read the mark
+		text(first).insert(0, 'y');
+		await Bun.sleep(20); // the new mark is written
+		reachable.trouble = () => null;
+		second.retry();
+		await saved(second);
+		await second.close();
+		await first.close();
+		expect((await copies('ana')).find((c) => c.id === id)?.dirty).toBe(true);
+	});
+	test('what an earlier tab left is no longer dirty once it is sent', async () => {
+		const server = new Fake();
+		const id = fresh();
+		const s = await open(server, id);
+		await saved(s);
+		server.trouble = () => 'lost';
+		text(s).insert(0, 'x');
+		await s.close();
+		expect((await copies('ana')).find((c) => c.id === id)?.dirty).toBe(true);
+		server.trouble = () => null;
+		const again = await open(server, id);
+		await saved(again);
+		await again.close();
+		expect((await copies('ana')).find((c) => c.id === id)?.dirty).toBe(false);
+	});
+	test('without IndexedDB it still works, and says that nothing is kept', async () => {
+		const real = indexedDB.open;
+		indexedDB.open = () => {
+			throw new DOMException('no', 'SecurityError');
+		};
+		try {
+			const server = new Fake();
+			const s = await open(server, fresh());
+			await saved(s);
+			expect(s.stored).toBe(false);
+			text(s).insert(0, 'x');
+			await saved(s);
+			expect(server.text.toString()).toBe('xstart');
+		} finally {
+			indexedDB.open = real;
+		}
+	});
+});
