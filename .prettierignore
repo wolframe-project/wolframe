@@ -4,3 +4,4 @@ bun.lock
 /bench/
 /docs/
 /src/lib/components/ui/
+/.superpowers/

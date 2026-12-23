@@ -18,7 +18,8 @@ db.run(`CREATE TABLE IF NOT EXISTS documents (
 	id TEXT PRIMARY KEY, owner TEXT NOT NULL, title TEXT NOT NULL,
 	main TEXT NOT NULL, -- a file id, so renaming the main file changes nothing
 	created TEXT NOT NULL, edited TEXT NOT NULL,
-	deleted TEXT -- in the trash since
+	deleted TEXT, -- in the trash since
+	searched INTEGER NOT NULL DEFAULT 0 -- the update its search text was written at
 )`);
 db.run('CREATE INDEX IF NOT EXISTS documents_owner ON documents (owner)');
 // append-only and kept: the history is made from it

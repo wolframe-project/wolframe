@@ -3,4 +3,6 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-process.env.DATA_DIR = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'wolframe-test-'));
+export const scratch = () => mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'wolframe-test-'));
+
+process.env.DATA_DIR = scratch();
