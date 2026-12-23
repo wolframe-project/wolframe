@@ -1,9 +1,10 @@
 import './setup.ts';
+import { FONTS } from '../src/lib/fonts.ts';
 import { DATA_DIR } from '../src/lib/server/db.ts';
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { existsSync, readdirSync, rmSync, utimesSync } from 'node:fs';
 import { join } from 'node:path';
-import { FONTS, font, index, packageFile, Unavailable } from '../src/lib/server/packages.ts';
+import { font, index, packageFile, Unavailable } from '../src/lib/server/packages.ts';
 
 const real = globalThis.fetch;
 let asked: string[] = [];

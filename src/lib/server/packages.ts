@@ -2,6 +2,7 @@
 // anyone but us.
 import { existsSync, mkdirSync, renameSync, rmSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { FONTS } from '#lib/fonts.ts';
 import { DATA_DIR } from './db.ts';
 
 const UNIVERSE = 'https://packages.typst.org/preview';
@@ -44,15 +45,6 @@ export async function packageFile(ns: string, file: string): Promise<string | nu
 	return kept(`${UNIVERSE}/${file}`, join(DATA_DIR, 'packages', file));
 }
 
-/** Everything Typst brings along except the Foxit ones, which only its PDF reader uses. */
-export const FONTS = [
-	...['', '-Bold', '-BoldOblique', '-Oblique'].map((s) => `DejaVuSansMono${s}.ttf`),
-	...['Bold', 'BoldItalic', 'Italic', 'Regular', 'Semibold', 'SemiboldItalic'].map(
-		(s) => `LibertinusSerif-${s}.otf`
-	),
-	...['Bold', 'BoldItalic', 'Italic', 'Regular'].map((s) => `NewCM10-${s}.otf`),
-	...['Bold', 'Book', 'Regular'].map((s) => `NewCMMath-${s}.otf`)
-];
 export async function font(name: string): Promise<string | null> {
 	return FONTS.includes(name) ? kept(`${ASSETS}/${name}`, join(DATA_DIR, 'fonts', name)) : null;
 }

@@ -1,0 +1,314 @@
+// A document's compiler: keeps the core in the worker equal to the `Y.Doc` and compiles whenever
+// something changed. Changes go to the worker at once, but only one compile is asked for at a time,
+// so typing never queues them up.
+import { untrack } from 'svelte';
+import * as Y from 'yjs';
+import { files, type FileEntry } from '../project.ts';
+import type {
+	Compiled,
+	Completion,
+	Diagnostic,
+	Highlight,
+	Hover,
+	Jump,
+	PageInfo,
+	Place,
+	Target
+} from './types.ts';
+import type { Ops, Reply } from './worker.ts';
+
+const FONT = /\.(ttf|otf|ttc|otc)$/i;
+const CRASHES = 3;
+const MINUTE = 60_000;
+
+type Known = { path: string; text?: Y.Text; blob?: string };
+
+export class Compiler {
+	/** Of the last text that compiled. */
+	pages = $state.raw<PageInfo[]>([]);
+	problems = $state.raw<Diagnostic[]>([]);
+	/** The pages don't show the last edits yet. */
+	busy = $state(true);
+	/** Why there is no compiler, after it crashed too often. */
+	failure = $state<string | null>(null);
+
+	#worker: Worker | null = null;
+	#asked = new Map<number, (r: Reply) => void>();
+	#id = 0;
+	#version = 0;
+	#compiling = false;
+	/** This worker has compiled at least once. */
+	#compiled = false;
+	#crashes: number[] = [];
+	/** What the worker has, by file id. */
+	#known = new Map<string, Known>();
+	#fonts = new Set<string>();
+	#main = '';
+	#loading = new Map<string, Promise<void>>();
+	#loaded = new Map<string, Uint8Array>();
+	#retry: ReturnType<typeof setTimeout> | undefined;
+	#waiting: (() => void)[] = [];
+	#closed = false;
+	#stopWatching: () => void;
+
+	constructor(
+		readonly doc: Y.Doc,
+		readonly main: () => string,
+		readonly blob: (hash: string) => Promise<Uint8Array | null>
+	) {
+		this.#start();
+		this.#map.observeDeep(this.#onChange);
+		this.#stopWatching = $effect.root(() => {
+			$effect(() => {
+				main();
+				untrack(() => this.#changed());
+			});
+		});
+	}
+	get #map() {
+		return this.doc.getMap('files');
+	}
+
+	// ---- the worker ----
+
+	#start() {
+		this.#stop();
+		this.failure = null;
+		this.#known.clear();
+		this.#fonts.clear();
+		this.#main = '';
+		this.#compiling = this.#compiled = false;
+		const w = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
+		this.#worker = w;
+		w.addEventListener('message', ({ data }: MessageEvent<Reply>) => {
+			if (w !== this.#worker) return;
+			if (data.crashed) return this.#crash(data.error!);
+			const done = this.#asked.get(data.id);
+			this.#asked.delete(data.id);
+			done?.(data);
+		});
+		w.addEventListener('error', (e) => {
+			if (w === this.#worker) this.#crash(e.message || 'The compiler could not be loaded.');
+		});
+		this.#changed();
+	}
+	#stop() {
+		this.#worker?.terminate();
+		this.#worker = null;
+		const asked = [...this.#asked.values()];
+		this.#asked.clear();
+		for (const done of asked) done({ id: 0, error: 'stopped' });
+	}
+	#crash(reason: string) {
+		console.error('The compiler crashed:', reason);
+		const now = Date.now();
+		this.#crashes = [...this.#crashes.filter((t) => t > now - MINUTE), now];
+		if (this.#crashes.length <= CRASHES) return this.#start();
+		this.#stop();
+		this.failure = reason;
+		this.busy = false;
+		this.#rest();
+	}
+	restart() {
+		this.#crashes = [];
+		this.#start();
+	}
+
+	#post<K extends keyof Ops>(op: K, args: Parameters<Ops[K]>, done?: (r: Reply) => void) {
+		if (!this.#worker) return void done?.({ id: 0, error: 'stopped' });
+		const id = ++this.#id;
+		if (done) this.#asked.set(id, done);
+		this.#worker.postMessage({ id, op, args });
+	}
+	/** The answer, or null if there is none or the text has changed since. */
+	#ask<T>(op: keyof Ops, ...args: unknown[]): Promise<T | null> {
+		const version = this.#version;
+		return new Promise((ok) =>
+			this.#post(op, args as never, (r) =>
+				ok(r.error !== undefined || version !== this.#version ? null : ((r.value as T) ?? null))
+			)
+		);
+	}
+
+	// ---- the document ----
+
+	#onChange = (events: Y.YEvent<Y.AbstractType<unknown>>[]) => {
+		for (const e of events) {
+			const file = this.#known.get(String(e.path[0]));
+			// (a text that isn't known yet is sent as a whole)
+			if (e.target instanceof Y.Text && file?.text === e.target) this.#edits(file, e);
+		}
+		this.#changed();
+	};
+	#edits(file: Known, e: Y.YEvent<Y.AbstractType<unknown>>) {
+		let pos = 0;
+		for (const d of e.delta as { retain?: number; insert?: unknown; delete?: number }[]) {
+			if (d.retain) pos += d.retain;
+			else if (d.delete) this.#edit(file, pos, pos + d.delete, '');
+			else if (typeof d.insert === 'string') {
+				this.#edit(file, pos, pos, d.insert);
+				pos += d.insert.length;
+			} else return this.#whole(file);
+		}
+	}
+	#edit(file: Known, from: number, to: number, text: string) {
+		this.#post('edit', ['/' + file.path, from, to, text], (r) => {
+			// Half an emoji was cut off: Yjs replaces the rest, the core refuses.
+			if (r.error !== undefined && this.#worker && [...this.#known.values()].includes(file)) {
+				this.#whole(file);
+				this.#compile();
+			}
+		});
+	}
+	#whole(file: Known) {
+		this.#post('setFile', ['/' + file.path, new TextEncoder().encode(file.text!.toString())]);
+	}
+
+	#changed() {
+		if (this.#closed) return;
+		this.#version++;
+		this.busy = true;
+		if (!this.#worker) {
+			// the edit may have removed what it crashed on
+			if (this.#crashes.length && this.#crashes[0] < Date.now() - MINUTE) this.#start();
+			else this.busy = false;
+			return;
+		}
+		this.#files();
+		this.#compile();
+	}
+	/** Tells the worker about files added, removed, renamed or replaced. */
+	#files() {
+		const now = new Map(files(this.doc).map((f) => [f.id, f]));
+		const same = (a: Known, b: FileEntry | undefined) =>
+			b && a.path === b.path && a.text === b.text && a.blob === b.blob;
+
+		const fonts = new Set(
+			[...now.values()].flatMap((f) => (f.blob && FONT.test(f.path) ? f.blob : []))
+		);
+		// the core can't forget one
+		if ([...this.#fonts].some((h) => !fonts.has(h))) return this.#start();
+
+		for (const [id, f] of this.#known)
+			if (!same(f, now.get(id))) {
+				this.#post('removeFile', ['/' + f.path]);
+				this.#known.delete(id);
+			}
+		const wanted = new Set<string>();
+		for (const [id, { path, text, blob }] of now) {
+			if (this.#known.has(id)) continue;
+			if (text) this.#whole({ path, text });
+			else {
+				const bytes = this.#loaded.get(blob!);
+				if (!bytes) {
+					wanted.add(blob!);
+					continue;
+				}
+				if (fonts.has(blob!) && !this.#fonts.has(blob!)) {
+					this.#fonts.add(blob!);
+					this.#post('addFont', [bytes]);
+				}
+				this.#post('setFile', ['/' + path, bytes]);
+			}
+			this.#known.set(id, { path, text, blob });
+		}
+		this.#loaded.clear();
+		for (const h of wanted) this.#load(h);
+
+		const main = '/' + (now.get(this.main())?.path ?? 'main.typ');
+		if (main !== this.#main) this.#post('setMain', [(this.#main = main)]);
+	}
+	#load(hash: string) {
+		if (this.#loading.has(hash)) return;
+		const load = async () => {
+			const bytes = await this.blob(hash).catch(() => null);
+			this.#loading.delete(hash);
+			if (this.#closed) return;
+			if (bytes) this.#loaded.set(hash, bytes);
+			else {
+				clearTimeout(this.#retry);
+				this.#retry = setTimeout(() => this.#changed(), 10_000);
+			}
+			// all together, or every picture of a new document would mean another compile
+			if (!this.#loading.size) this.#arrived();
+		};
+		this.#loading.set(hash, load());
+	}
+	#arrived() {
+		if (this.#loaded.size) this.#changed();
+		else this.#compile();
+	}
+
+	#compile() {
+		if (this.#compiling || !this.#worker) return;
+		// the first one waits for the pictures, or they would all be reported as missing
+		if (this.#loading.size && !this.#compiled) return;
+		this.#compiling = true;
+		const version = this.#version;
+		this.#post('compile', [], (r) => {
+			this.#compiling = false;
+			if (!this.#worker || this.#closed) return;
+			this.#compiled = true;
+			if (r.error === undefined) {
+				const { ok, pages, diagnostics } = r.value as Compiled;
+				if (ok) this.pages = pages;
+				this.problems = diagnostics;
+			}
+			if (version !== this.#version) return this.#compile();
+			if (this.#loading.size) return;
+			this.busy = false;
+			this.#rest();
+		});
+	}
+
+	// ---- questions ----
+
+	/** Resolves when everything up to now is compiled, or can't be. */
+	idle(): Promise<void> {
+		return this.busy ? new Promise((ok) => this.#waiting.push(ok)) : Promise.resolve();
+	}
+	#rest() {
+		for (const ok of this.#waiting.splice(0)) ok();
+	}
+
+	/** The page as it was last compiled. Null while a new worker has none yet. */
+	svg(page: number): Promise<string | null> {
+		return new Promise((ok) =>
+			this.#post('svg', [page], (r) => ok((r.value as string | undefined) ?? null))
+		);
+	}
+	/** Of the last text that compiled. */
+	async pdf(): Promise<Uint8Array<ArrayBuffer>> {
+		await this.idle();
+		return new Promise((ok, no) =>
+			this.#post('pdf', [], (r) =>
+				r.error === undefined ? ok(r.value as Uint8Array<ArrayBuffer>) : no(new Error(r.error))
+			)
+		);
+	}
+	text = (path: string) => this.#ask<string>('text', path);
+	complete = (path: string, pos: number, explicit: boolean) =>
+		this.#ask<[from: number, Completion[]]>('complete', path, pos, explicit);
+	hover = (path: string, pos: number) => this.#ask<Hover>('hover', path, pos);
+	definition = (path: string, pos: number) => this.#ask<Target>('definition', path, pos);
+	highlight = (path: string, from: number, to: number) =>
+		this.#ask<Highlight[]>('highlight', path, from, to);
+	fromClick = (page: number, x: number, y: number) => this.#ask<Jump>('fromClick', page, x, y);
+	fromCursor = (path: string, pos: number) => this.#ask<Place[]>('fromCursor', path, pos);
+
+	close() {
+		this.#closed = true;
+		this.#stopWatching();
+		this.#map.unobserveDeep(this.#onChange);
+		clearTimeout(this.#retry);
+		this.#stop();
+		this.#rest();
+	}
+}
+
+/** `main` is the id of the file to compile, `blob` gets a file's bytes by its hash. */
+export const openCore = (
+	doc: Y.Doc,
+	main: () => string,
+	blob: (hash: string) => Promise<Uint8Array | null>
+) => new Compiler(doc, main, blob);

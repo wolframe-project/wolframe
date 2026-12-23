@@ -1,0 +1,83 @@
+// The core in a worker: compiling blocks, and so does fetching a package. Messages are answered one
+// after the other, in the order they came.
+import init, { Core } from '../../../core/pkg/wolframe_core.js';
+import { FONTS } from '../fonts.ts';
+import type { Compiled } from './types.ts';
+
+let missing = 0; // when a package last couldn't be fetched
+Object.assign(globalThis, {
+	/** Called by the core, which can't wait for a promise. */
+	wolframeFetch(url: string) {
+		const x = new XMLHttpRequest();
+		try {
+			x.open('GET', url, false);
+			x.responseType = 'arraybuffer';
+			x.send();
+			if (x.status === 200) return new Uint8Array(x.response);
+		} catch {
+			// no connection, or not signed in any more
+		}
+		missing = Date.now();
+	}
+});
+
+let core: Core;
+const start = (async () => {
+	const get = async (f: string) => {
+		const r = await fetch(`/fonts/${f}`);
+		if (!r.ok) throw new Error(`The font ${f} could not be loaded.`);
+		return new Uint8Array(await r.arrayBuffer());
+	};
+	const [fonts] = await Promise.all([Promise.all(FONTS.map(get)), init()]);
+	core = new Core();
+	for (const f of fonts) core.addFont(f);
+})();
+start.catch(() => {}); // told to whoever asks first
+
+const ops = {
+	addFont: (data: Uint8Array) => core.addFont(data),
+	setFile: (path: string, data: Uint8Array) => core.setFile(path, data),
+	removeFile: (path: string) => core.removeFile(path),
+	setMain: (path: string) => core.setMain(path),
+	edit: (path: string, from: number, to: number, text: string) => core.edit(path, from, to, text),
+	compile(): Compiled {
+		// they may be reachable again
+		if (missing && Date.now() - missing > 5000) {
+			missing = 0;
+			core.retryPackages();
+		}
+		return core.compile();
+	},
+	text: (path: string) => core.text(path) ?? null,
+	svg: (page: number) => core.pageSvg(page) ?? null,
+	pdf: () => core.pdf(),
+	complete: (path: string, pos: number, explicit: boolean) => core.complete(path, pos, explicit),
+	hover: (path: string, pos: number) => core.hover(path, pos),
+	definition: (path: string, pos: number) => core.definition(path, pos),
+	highlight: (path: string, from: number, to: number) => core.highlight(path, from, to),
+	fromClick: (page: number, x: number, y: number) => core.jumpFromClick(page, x, y),
+	fromCursor: (path: string, pos: number) => core.jumpFromCursor(path, pos)
+};
+export type Ops = typeof ops;
+export type Reply = { id: number; value?: unknown; error?: string; crashed?: boolean };
+
+let queue: Promise<void> = Promise.resolve();
+onmessage = ({ data: { id, op, args } }) => {
+	queue = queue.then(async () => {
+		let reply: Reply;
+		try {
+			await start;
+		} catch (e) {
+			return postMessage({ id, error: (e as Error).message, crashed: true } satisfies Reply);
+		}
+		try {
+			reply = { id, value: (ops[op as keyof Ops] as (...a: unknown[]) => unknown)(...args) };
+		} catch (e) {
+			const { name, message } = e as Error;
+			// The core's own errors are plain ones. Anything else (a panic, no memory, too deep a
+			// recursion) leaves it unusable.
+			reply = { id, error: message, crashed: name !== 'Error' };
+		}
+		postMessage(reply);
+	});
+};
