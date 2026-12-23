@@ -159,7 +159,7 @@ Document list, file list (new, rename, move, upload, drop), editor, preview, err
 
 **3. Own packages.** `typst.toml`, `@wolframe`, releases, download, completion for them.
 
-**4. Co-writers.** Sharing dialog, roles, live edits, names and cursors, "who changed what lately" from the update log, going back to an earlier state.
+**4. Co-writers.** The admin's archive page, sharing dialog, roles, live edits, names and cursors, "who changed what lately" from the update log, going back to an earlier state.
 
 ## First steps after approval
 
