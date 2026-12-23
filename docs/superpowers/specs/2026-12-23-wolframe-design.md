@@ -1,0 +1,186 @@
+# Wolframe, restarted: a collaborative Typst editor beside Commonplace
+
+## Context
+
+Markus started Wolframe (self-hosted, collaborative Typst editor) in 2025 and wants it back, connected to Commonplace. It is for writing **assignments and reports, theses and papers, and slides**, alone and with **a few known people**, and for keeping **own Typst packages** that other documents import.
+
+Commonplace is single-user: whoever passes Authelia can reach mail, calendar and notes. So the editor becomes a service of its own, and co-writers never touch Commonplace.
+
+**Decided by Markus**
+- Co-writers: a few known people, each with their own login
+- A separate service, not a Commonplace module that holds the documents
+- In Commonplace: a tile, documents in the search, and documents belonging to projects
+- The Rust core (`wolframe-typstcore`) is revived now, not typst.ts
+- **Authelia in front of it provides the accounts**; Wolframe has no login, registration or passwords
+- Own packages have a **namespace of their own, `@wolframe/…`**
+- The code lives in `../wolframe`
+
+**Proposed by Claude (veto while reading)**
+- Fresh start in the Wolframe repo on Commonplace's stack; Monaco, Postgres, Drizzle and better-auth go
+- A document is one item containing its files, and is the unit of sharing
+- Everyone Authelia lets in may create documents; there is no special owner
+- The namespace is one for the whole server and can be changed (`PACKAGE_NAMESPACE`, default `wolframe`)
+- "Release" freezes a package version and offers it to everyone signed in; before that, only people the package is shared with can use it
+
+**Not goals**: public links, accounts or passwords of its own, comments and suggestions, a visual (WYSIWYG) editor, Git sync, an iPad app.
+
+**It has failed if** typing feels slow in a thesis, text is ever lost, or a co-writer can see a document that wasn't shared with them.
+
+## Approaches considered
+
+| | Trade-off |
+|---|---|
+| One item in Commonplace holding its files | Least new infrastructure, but guests on the server that holds the mail |
+| Folders in the notes tree | One tree, but unclear sharing boundary and the largest change to Commonplace |
+| **Separate service (chosen)** | Strongest separation; costs its own storage, search, backup and deployment |
+
+## Shape
+
+```
+Browser                          Wolframe server (Bun, SQLite)       Commonplace
+CodeMirror ⇄ Y.Doc ── POST ────▶ access check → update log           module "typst"
+   │          ▲ └──── SSE ◀───── other people's edits, cursors       GET /api/list (token)
+   ▼          │ IndexedDB copy   text projection → FTS, backup       → docs `typst_docs`
+Worker: Rust core (WASM)         /packages (Universe cache, @wolframe)
+   → pages (SVG), errors, completion, PDF
+```
+
+**Repo**: `wolframe-project/wolframe`, new branch `next` from an empty tree (`dev` stays as it is). **All work happens in `../wolframe`**, i.e. `/Users/markushamacher/Documents/Programmierung/Personal/wolframe`, beside `commonplace`. The core moves in as `core/`, so one commit covers both sides of its interface. Commonplace code that is copied over (AGPL) goes into this MIT repo by Markus's decision as its author.
+
+**Tooling**: `flake.nix` with bun, a stable Rust toolchain with the wasm target, `wasm-bindgen-cli` and binaryen. Docker gets a Rust build stage in front of the bun one. Reuse from Commonplace: `Dockerfile`, `vite.config.ts`, `layout.css` tokens, `components/ui`, `choice.svelte.ts`, `shortcuts.ts`, `fromProxy()` in `hooks.server.ts`, `backup()` in `db.ts`, `/typst-fonts/[file]`.
+
+### The Rust core (`core/`)
+
+Today it targets Typst 0.13.1 on nightly Rust; current is **0.15.1** (needs Rust 1.92). Keep its `World`/`IdeWorld` structure, port it to 0.15.1 and stable Rust. What reading the code showed must change:
+
+- **Files are strings.** Package files go through lossy UTF-8, which breaks images and WASM plugins, and pictures can't be added at all. Store bytes; make a `Source` only for text.
+- **The package namespace is ignored** (always `preview`). Resolve by namespace, and get everything from our own server.
+- **Every compile returns the SVG of all pages.** Return page sizes and hashes; draw a page only when it is visible and its hash changed.
+- **Positions are Monaco lines and columns**, counted in characters. Use UTF-16 offsets, which CodeMirror and Yjs both use.
+- **Completion drops the start position** Typst returns. Pass it on.
+- **Fonts are baked into the WASM.** Load them separately so they are cached on their own.
+- **Missing**: PDF export, cache eviction between compiles (long sessions), semantic highlighting, jumps between text and preview. `typst-ide` 0.15.1 has `jump_from_click` and `jump_from_cursor`.
+- Remove the `console_log!` calls that print the whole text on every edit.
+
+Interface (all called in a worker):
+`setFile · edit(path, from, to, text) · removeFile · setMain · addFont · compile() → {pages, diagnostics} · pageSvg(i) · pdf() · complete · hover · definition · highlight · jumpFromClick · jumpFromCursor`
+
+### Documents and storage
+
+One `Y.Doc` per document: a `files` map from file id to `{ path, text: Y.Text }` or `{ path, blob: hash }`. Renames and new files therefore sync like text does. Yjs is used from round 1, so co-writing needs no conversion.
+
+SQLite tables:
+- `documents(id, owner, title, main, created, edited)`
+- `updates(doc, seq, user, at, data)`: append-only and **kept** (history needs it). Loading uses the latest snapshot plus the updates after it
+- `snapshots(doc, seq, at, data)`: made when a document has been idle; a cache, never a reason to delete updates
+- `members(doc, user, role)`: role is `write` or `read`
+- `packages(name, doc)`: a name belongs to a document from its first release
+- `releases(name, version, by, at, blob)`, unique by name and version; outlives its document
+- `users(name, display, seen)`: filled from Authelia's headers, no credentials
+- `fts`: the plain text, for the search
+
+Pictures, fonts and PDFs are blobs by content hash in `DATA_DIR/blobs`. The nightly backup covers the database; blobs are only deleted when neither the database nor a kept backup refers to them, so a backup can always be restored. It lies in the same data folder: a copy to another machine is up to the server's own backup.
+
+**Nothing gets lost**: every edit is kept in the browser (`y-indexeddb`) until the server has it. After a disconnect the two sides exchange state vectors. The header shows "Saved", "Saving" or "Offline".
+
+**Unsent edits after losing access** (removed, or lowered to `read`): the server refuses them, the editor turns read-only and offers them as a ZIP download or as a new document of one's own. They are never dropped silently.
+
+**Local copies** are kept per user (`<user>:<doc>`), so a second person on the same browser neither sees nor sends them. Signing out deletes copies that are fully sent, and asks if one isn't. A removed co-writer's copy is deleted once nothing in it is unsent; what they have already read can't be taken back.
+
+**Deleting** a document moves it to a trash for 30 days, for its owner only. Deleted files are recovered from the history.
+
+**Transport**: updates go up by POST and come down by server-sent events, like Commonplace's `api/mail/events` (no WebSocket support found in the Bun adapter). Cursors use the same channel, throttled, and are never stored.
+
+### Access
+
+- **Authelia is the only way in.** Nginx Proxy Manager asks it before every request (forward auth), as for Commonplace. To add a co-writer, create an Authelia account and allow it on the Wolframe subdomain **only**; Commonplace's rule must name Markus, not every account.
+- Identity is Authelia's `Remote-User` (`Remote-Name` for display), accepted only together with `X-Proxy-Secret`. Development uses a `DEV_USER`, ignored in production.
+- When the Authelia session ends, edits stay in the browser and the header asks to sign in again. "Sign out" leads to Authelia's logout.
+- In production the server **refuses to start without `PROXY_SECRET`**.
+- One function, `access(user, doc) → 'owner' | 'write' | 'read' | null`, is called by every document route: files, updates, events, blobs, packages. `null` answers 404, so nobody learns what exists.
+- An open event stream is closed as soon as its user is removed from the document. Wolframe isn't told when an Authelia account is disabled, so a stream also ends after 5 minutes and reconnects, which passes Authelia again.
+- One exception to all this: `GET /api/list` (for Commonplace) checks only its own token, and answers nothing else.
+- **Before the first co-writer gets an account**: restrict the Authelia rules of Commonplace, and of every other service behind the same Authelia, to Markus. Commonplace's README describes a rule without a user, which lets every account in.
+- Only the owner shares, deletes and releases. Sharing means typing an Authelia name; names seen before are suggested.
+- Links in the preview open only for `http(s)` and `mailto`; a CSP covers the rest, since co-writers' content is drawn as SVG.
+
+### Packages
+
+- `@preview/…`: the server downloads a package once from Typst Universe, keeps it in `DATA_DIR/packages` and serves it. Its index feeds the completion.
+- `@wolframe/name:1.0.0`: a document with a `typst.toml` is a package. The name is taken from there. The owner's first release reserves it on the server; nobody else can release under it.
+- **Working copy**: a version that isn't released yet resolves to the live files, for people who can open the package document. For anyone else the error is "not found or not released", the same as for a name that doesn't exist. The sharing dialog warns when a document imports such a package.
+- **Release**: stores a frozen copy, usable by everyone signed in. From then on that version always means the frozen copy, also for its owner; the editor suggests raising the version. Releases stay when their document is deleted.
+- **Outside Wolframe**: a package can be downloaded as a folder for Typst's local package directory (`typst/packages/wolframe/<name>/<version>`), so `@wolframe/…` imports also compile with the Typst CLI.
+
+### Screen
+
+```
+┌ ▦ ‹ Thesis ▾ ───────────── Saved · Ana ● ─── Share  PDF  ⋯ ┐
+├──────────┬──────────────────────────┬──────────────────────┤
+│ main.typ │ = Introduction           │                      │
+│ ch1.typ  │ We show that $x^2$ |Ana  │        page 3        │
+│ refs.bib │ @knuth1984               │                      │
+│ img/     │                          │                      │
+├──────────┴──────────────────────────┴──────────────────────┤
+│ 1 error · ch1.typ:14 unknown variable: foo                 │
+└────────────────────────────────────────────────────────────┘
+```
+
+Commonplace's look: monochrome, Inter, `⋯` menus, same dialogs. The top left goes back to the document list, with a link to Commonplace if `COMMONPLACE_URL` is set. While there are errors, the preview keeps the last good pages. Ctrl+click jumps to a definition; a click in the preview jumps to the text.
+
+## Rounds
+
+Each round ends usable, and gets its own detailed plan when it starts.
+
+**0. Core and speed test (throwaway page).**
+Port the core, then measure in the browser with a generated 60-page document (chapters, math, figures, bibliography) and a Touying deck.
+- Goal: under 200 ms from keystroke to the visible page updated, typing never blocked, memory level after 1,000 edits.
+- If it misses the goal, we stop and decide together before building on it.
+
+**1. Solo editor.**
+Document list, file list (new, rename, move, upload, drop), editor, preview, errors, completion, hover, jumps, PDF export, ZIP import/export, Universe packages, search, backup, Docker and Authelia setup.
+- Start: blank, or a copy of an existing document as a template. An assignment template needs no more than that.
+
+**2. Commonplace connection.**
+- Wolframe: `GET /api/list?user=` with its own bearer token, read-only, returning id, title, address and last edit. Commonplace calls it over the Docker network, past Authelia.
+- Commonplace: module `typst` in `src/modules/registry.ts`, with
+  - page `src/routes/(app)/typst`: documents by project, opened in Wolframe
+  - `nav`, `search`, `projectSections`, and `init` for a sync every 5 minutes and on opening the page
+- New collection `typst_docs` (`{ title, url, edited, projectId }`) in `COLLS` and `indexers` of `src/lib/server/db.ts`, `types.ts`, `data.svelte.ts`. The palette's opening needs a case in `hrefFor()` (`src/lib/ui.svelte.ts`).
+- The sync writes only title, url and edited, so the project chosen here stays. A failed request must throw, never count as an empty list (the same trap as in `dav.ts`).
+- Env `WOLFRAME_URL`, `WOLFRAME_INTERNAL_URL`, `WOLFRAME_TOKEN`, `WOLFRAME_USER`; entries in `MIGRATIONS.md`, `README.md`, `CLAUDE.md`.
+
+**3. Own packages.** `typst.toml`, `@wolframe`, releases, download, completion for them.
+
+**4. Co-writers.** Sharing dialog, roles, live edits, names and cursors, "who changed what lately" from the update log, going back to an earlier state.
+
+## First steps after approval
+
+1. Clone the Wolframe repo to `../wolframe` if it isn't there, and create the local branch `next`. Nothing is pushed unless Markus asks.
+2. Save this design there as `docs/superpowers/specs/2026-12-23-wolframe-design.md`, and have it checked by a reviewer agent for gaps (say so if you'd rather skip that).
+3. Write the detailed plan for round 0, also in `../wolframe`.
+4. Build round 0 and report the measurements.
+
+Commonplace itself isn't touched before round 2. The uncommitted iPad changes there stay as they are.
+
+## Risks
+
+- **Preview speed on long documents** is unmeasured; round 0 exists for that.
+- **Typst upgrades** change Rust interfaces each release. Keeping all Typst code behind the interface above limits this to `core/`.
+- **Size of the WASM download**: measured in round 0, compressed and cached.
+- **Two people offline in the same paragraph** merge without conflicts, but the sentence may need a human look. That is how Yjs works.
+
+## Verification
+
+- **Core**: `cargo test`, ported from the existing tests, plus binary files, emoji positions, resolution of `@preview` and `@wolframe`, PDF starts with `%PDF`.
+- **Server** (`bun test`): every route against every role, including "no role → 404"; start refused without `PROXY_SECRET`; `Remote-User` without the secret gets 401; an unreleased package is refused to people without access; snapshot plus later updates gives the same text as all updates; list route refuses a wrong token.
+- **Sync**: two `Y.Doc`s with random edits and dropped connections end up equal, also after a server restart.
+- **In the browser** (headless Chromium + playwright-core, scratch `DATA_DIR`): type → preview changes; error → jump; upload a picture; import a package; export PDF; two sessions with different `Remote-User` write together; removing one cuts them off at once.
+- **Commonplace**: `bun run check && bun test && bun run build` (with a scratch `DATA_DIR`), and all pages still work with Wolframe stopped.
+
+## Open questions for Markus (none blocks round 0)
+
+1. **Search from Commonplace**: titles only, as designed, or also the text inside documents? The latter would have Commonplace ask Wolframe live, so no text is copied.
+2. **History**: kept forever, as designed? Then co-writers can also read text that was deleted earlier.
+3. **An owner who leaves**: should owners be able to hand a document over, and should Markus be able to take over any document as admin?
+4. **Weakest device** that must feel fast: only the Mac, or also the iPad's browser?

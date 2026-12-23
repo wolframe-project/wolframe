@@ -1,0 +1,9 @@
+node_modules/
+target/
+build/
+.svelte-kit/
+data/
+core/pkg/
+static/fonts/
+.DS_Store
+.env
