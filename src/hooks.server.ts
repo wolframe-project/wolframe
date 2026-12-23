@@ -1,6 +1,8 @@
 import type { Handle, ServerInit } from '@sveltejs/kit/hooks';
 import { userOf } from '#lib/server/access.ts';
 import { backup, cleanBlobs, db, now } from '#lib/server/db.ts';
+import { catchUpSearch, flushSearch, purge } from '#lib/server/docs.ts';
+import { closeStreams } from '#lib/server/events.ts';
 
 const HOUR = 3_600_000;
 
@@ -9,23 +11,34 @@ export const init: ServerInit = () => {
 		console.error('PROXY_SECRET is not set: nobody could be told apart. See README.md.');
 		process.exit(1);
 	}
+	catchUpSearch();
+	for (const signal of ['SIGTERM', 'SIGINT'] as const)
+		process.on(signal, () => {
+			closeStreams();
+			flushSearch();
+		});
 	let last = '';
 	setInterval(() => {
 		const day = now().slice(0, 10);
 		if (day === last || new Date().getHours() < 3) return;
 		try {
 			backup();
+			purge();
 			cleanBlobs();
 			last = day;
 		} catch (e) {
 			console.error('backup failed, trying again in an hour', e); // e.g. the disk is full
 		}
-	}, HOUR);
+	}, HOUR).unref();
 };
 
 const seen = new Map<string, number>();
 
 export const handle: Handle = ({ event, resolve }) => {
+	// every request that changes something comes from our own pages
+	const site = event.request.headers.get('sec-fetch-site');
+	if (!['GET', 'HEAD'].includes(event.request.method) && site && site !== 'same-origin')
+		return new Response('Forbidden', { status: 403 });
 	const user = userOf(event.request);
 	if (!user) return new Response('Unauthorized', { status: 401 });
 	event.locals.user = user;

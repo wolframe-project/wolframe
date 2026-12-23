@@ -11,7 +11,11 @@ export default defineConfig({
 				runes: ({ filename }) =>
 					filename.split(/[/\\]/).includes('node_modules') ? undefined : true
 			},
-			adapter: adapter(),
+			adapter: adapter({
+				precompress: true,
+				// event streams are quiet for 30 s at a time; a ZIP may be large
+				serverOptions: { idleTimeout: 255, maxRequestBodySize: 128 * 2 ** 20 }
+			}),
 			// Co-writers' content is drawn as SVG: nothing in it may run or load anything.
 			// SvelteKit adds a nonce for its own start script.
 			csp: {

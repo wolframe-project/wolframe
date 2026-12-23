@@ -1,6 +1,6 @@
 // Documents: the append-only log of Yjs updates, kept in memory as a `Y.Doc` while in use.
 import * as Y from 'yjs';
-import { addText, files, guessMain } from '#lib/project.ts';
+import { addBlob, addText, files, guessMain } from '#lib/project.ts';
 import type { Role } from './access.ts';
 import { db, now } from './db.ts';
 
@@ -266,4 +266,67 @@ export function find(user: string, q: string): Hit[] {
 			const { path, snippet } = best.get(words.join(' OR '), d.id)!;
 			return { ...d, path, snippet: escape(snippet) };
 		});
+}
+
+// ---- the document itself ----
+
+export const info = (user: string, id: string) =>
+	db
+		.query<DocInfo, { $user: string; $id: string }>(`${REACHABLE} AND d.id = $id`)
+		.get({ $user: user, $id: id });
+
+export function setMeta(id: string, { title, main }: { title?: string; main?: string }) {
+	if (title !== undefined) {
+		db.run('UPDATE documents SET title = ? WHERE id = ?', [title, id]);
+		searchLater(id);
+	}
+	if (main !== undefined) db.run('UPDATE documents SET main = ? WHERE id = ?', [main, id]);
+}
+
+/** Into the trash, or with null out of it. */
+export const setDeleted = (id: string, at: string | null) =>
+	db.run('UPDATE documents SET deleted = ? WHERE id = ?', [at, id]);
+
+/** The current files and blobs as a new document of the user's, without the history. */
+export function copy(user: string, from: string, title: string): string {
+	const all = filesOf(from);
+	const main = all.find((f) => f.id === mainOf(from))?.path;
+	return db.transaction(() => {
+		const id = create(user, title, (d, id) => {
+			for (const f of all) {
+				if (f.text) addText(d, f.path, f.text.toString());
+				else if (hasBlob(from, f.blob!)) {
+					addBlob(d, f.path, f.blob!);
+					db.run('INSERT OR IGNORE INTO doc_blobs (doc, hash) VALUES (?, ?)', [id, f.blob!]);
+				}
+			}
+		});
+		const same = filesOf(id).find((f) => f.path === main);
+		if (same) setMeta(id, { main: same.id });
+		return id;
+	})();
+}
+const mainOf = (id: string) =>
+	db.query<{ main: string }, [string]>('SELECT main FROM documents WHERE id = ?').get(id)?.main;
+
+/** Was this blob uploaded to, or copied into, this document? */
+export const hasBlob = (id: string, hash: string) =>
+	!!db.query('SELECT 1 FROM doc_blobs WHERE doc = ? AND hash = ?').get(id, hash);
+
+/** Removes for good what has been in the trash for 30 days. The blobs go with `cleanBlobs()`,
+ *  releases stay. */
+export function purge() {
+	const old = new Date(Date.now() - 30 * 86_400_000).toISOString();
+	for (const { id } of db
+		.query<{ id: string }, [string]>('SELECT id FROM documents WHERE deleted < ?')
+		.all(old)) {
+		clearTimeout(waiting.get(id));
+		waiting.delete(id);
+		forget(id);
+		db.transaction(() => {
+			for (const t of ['updates', 'snapshots', 'members', 'doc_blobs', 'fts'])
+				db.run(`DELETE FROM ${t} WHERE doc = ?`, [id]);
+			db.run('DELETE FROM documents WHERE id = ?', [id]);
+		})();
+	}
 }
