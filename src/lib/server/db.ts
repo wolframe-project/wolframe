@@ -1,0 +1,118 @@
+// The database, blobs by content hash, and the nightly backup. Opened when this module is loaded
+// (`vite build` loads it too: give it a scratch DATA_DIR).
+import { Database } from 'bun:sqlite';
+import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+
+export const DATA_DIR = process.env.DATA_DIR ?? 'data';
+const BLOBS = join(DATA_DIR, 'blobs');
+const BACKUPS = join(DATA_DIR, 'backups');
+const KEEP = 14;
+
+mkdirSync(DATA_DIR, { recursive: true });
+export const db = new Database(join(DATA_DIR, 'wolframe.db'), { create: true });
+db.run('PRAGMA journal_mode = WAL');
+db.run('PRAGMA synchronous = FULL'); // an answered edit survives a power cut
+
+db.run(`CREATE TABLE IF NOT EXISTS documents (
+	id TEXT PRIMARY KEY, owner TEXT NOT NULL, title TEXT NOT NULL,
+	main TEXT NOT NULL, -- a file id, so renaming the main file changes nothing
+	created TEXT NOT NULL, edited TEXT NOT NULL,
+	deleted TEXT -- in the trash since
+)`);
+db.run('CREATE INDEX IF NOT EXISTS documents_owner ON documents (owner)');
+// append-only and kept: the history is made from it
+db.run(`CREATE TABLE IF NOT EXISTS updates (
+	doc TEXT NOT NULL, seq INTEGER NOT NULL, user TEXT NOT NULL, at TEXT NOT NULL, data BLOB NOT NULL,
+	PRIMARY KEY (doc, seq)
+)`);
+// a cache for loading, never a reason to delete updates
+db.run(`CREATE TABLE IF NOT EXISTS snapshots (
+	doc TEXT PRIMARY KEY, seq INTEGER NOT NULL, at TEXT NOT NULL, data BLOB NOT NULL
+)`);
+db.run(`CREATE TABLE IF NOT EXISTS members (
+	doc TEXT NOT NULL, user TEXT NOT NULL, role TEXT NOT NULL CHECK (role IN ('write', 'read')),
+	PRIMARY KEY (doc, user)
+)`);
+db.run('CREATE INDEX IF NOT EXISTS members_user ON members (user)');
+// the blobs a document may serve: knowing a hash isn't enough
+db.run(`CREATE TABLE IF NOT EXISTS doc_blobs (
+	doc TEXT NOT NULL, hash TEXT NOT NULL, PRIMARY KEY (doc, hash)
+)`);
+db.run('CREATE TABLE IF NOT EXISTS packages (name TEXT PRIMARY KEY, doc TEXT NOT NULL)');
+db.run(`CREATE TABLE IF NOT EXISTS releases (
+	name TEXT NOT NULL, version TEXT NOT NULL, by TEXT NOT NULL, at TEXT NOT NULL, blob TEXT NOT NULL,
+	PRIMARY KEY (name, version)
+)`);
+db.run(
+	'CREATE TABLE IF NOT EXISTS users (name TEXT PRIMARY KEY, display TEXT NOT NULL, seen TEXT NOT NULL)'
+);
+// one row per file, and one with an empty path for the title
+db.run(`CREATE VIRTUAL TABLE IF NOT EXISTS fts USING fts5 (
+	doc UNINDEXED, path UNINDEXED, text, tokenize = 'unicode61 remove_diacritics 2'
+)`);
+
+export const now = () => new Date().toISOString();
+
+export function blobPath(hash: string): string {
+	if (!/^[0-9a-f]{64}$/.test(hash)) throw new Error('Not a blob hash');
+	return join(BLOBS, hash.slice(0, 2), hash);
+}
+
+/** Stores the bytes for a document and returns their hash. */
+export function putBlob(doc: string, bytes: Uint8Array): string {
+	const hash = new Bun.CryptoHasher('sha256').update(bytes).digest('hex');
+	const file = blobPath(hash);
+	if (!existsSync(file)) {
+		mkdirSync(dirname(file), { recursive: true });
+		const part = `${file}.part`; // never half a blob under a hash
+		writeFileSync(part, bytes, { flush: true });
+		renameSync(part, file);
+	}
+	db.run('INSERT OR IGNORE INTO doc_blobs (doc, hash) VALUES (?, ?)', [doc, hash]);
+	return hash;
+}
+
+const backups = () =>
+	existsSync(BACKUPS)
+		? readdirSync(BACKUPS)
+				.filter((f) => /^wolframe-\d{4}-\d\d-\d\d\.db$/.test(f))
+				.sort()
+		: [];
+
+/** A copy of the database in DATA_DIR/backups, keeping the newest 14. */
+export function backup(): string {
+	mkdirSync(BACKUPS, { recursive: true });
+	const file = join(BACKUPS, `wolframe-${now().slice(0, 10)}.db`);
+	// complete before it takes the place of today's earlier one
+	const part = `${file}.part`;
+	rmSync(part, { force: true });
+	db.run(`VACUUM INTO '${part.replaceAll("'", "''")}'`);
+	renameSync(part, file);
+	for (const old of backups().slice(0, -KEEP)) rmSync(join(BACKUPS, old));
+	return file;
+}
+
+/** Deletes blobs that neither the database nor a kept backup refers to, so that every backup can be
+ *  restored. Throws, and deletes nothing, if one of them can't be read. */
+export function cleanBlobs() {
+	if (!existsSync(BLOBS)) return;
+	const used = new Set<string>();
+	const collect = (d: Database) => {
+		for (const { hash } of d
+			.query<{ hash: string }, []>('SELECT hash FROM doc_blobs UNION SELECT blob FROM releases')
+			.all())
+			used.add(hash);
+	};
+	collect(db);
+	for (const f of backups()) {
+		const old = new Database(join(BACKUPS, f), { readonly: true });
+		try {
+			collect(old);
+		} finally {
+			old.close();
+		}
+	}
+	for (const dir of readdirSync(BLOBS))
+		for (const f of readdirSync(join(BLOBS, dir))) if (!used.has(f)) rmSync(join(BLOBS, dir, f));
+}

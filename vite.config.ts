@@ -1,0 +1,29 @@
+import tailwindcss from '@tailwindcss/vite';
+import adapter from '@sveltejs/adapter-bun';
+import { sveltekit } from '@sveltejs/kit/vite';
+import { defineConfig } from 'vite';
+
+export default defineConfig({
+	plugins: [
+		tailwindcss(),
+		sveltekit({
+			compilerOptions: {
+				runes: ({ filename }) =>
+					filename.split(/[/\\]/).includes('node_modules') ? undefined : true
+			},
+			adapter: adapter(),
+			// Co-writers' content is drawn as SVG: nothing in it may run or load anything.
+			// SvelteKit adds a nonce for its own start script.
+			csp: {
+				directives: {
+					'default-src': ['self'],
+					'script-src': ['self', 'wasm-unsafe-eval'],
+					'style-src': ['self', 'unsafe-inline'],
+					'img-src': ['self', 'data:', 'blob:'],
+					'font-src': ['self', 'data:'],
+					'frame-ancestors': ['none']
+				}
+			}
+		})
+	]
+});

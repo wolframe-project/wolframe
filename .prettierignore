@@ -1,0 +1,6 @@
+bun.lock
+/static/
+/core/
+/bench/
+/docs/
+/src/lib/components/ui/
