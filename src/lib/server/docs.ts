@@ -172,6 +172,10 @@ export function listen(id: string, fn: (e: Stored) => void): () => void {
 }
 
 export type DocInfo = {
+	/** The user's own folder it is in, null = the top. */
+	folder: string | null;
+	/** When the picture of the first page was made, null = there is none. */
+	picture: string | null;
 	id: string;
 	title: string;
 	owner: string;
@@ -183,8 +187,9 @@ export type DocInfo = {
 };
 
 const REACHABLE = `SELECT d.id, d.title, d.owner, d.main, d.created, d.edited, d.deleted,
-	CASE WHEN d.owner = $user THEN 'owner' ELSE m.role END role
+	CASE WHEN d.owner = $user THEN 'owner' ELSE m.role END role, l.folder, p.at picture
 	FROM documents d LEFT JOIN members m ON m.doc = d.id AND m.user = $user
+	LEFT JOIN placed l ON l.doc = d.id AND l.user = $user LEFT JOIN pictures p ON p.doc = d.id
 	WHERE (d.owner = $user OR (m.role IS NOT NULL AND d.deleted IS NULL))`;
 
 /** Everything the user can open, the last edited first, and their own trash (`deleted` is set). */
@@ -305,6 +310,10 @@ export function copy(user: string, from: string, title: string): string {
 		});
 		const same = filesOf(id).find((f) => f.path === main);
 		if (same) setMeta(id, { main: same.id });
+		db.run(
+			'INSERT INTO pictures (doc, at, type, data) SELECT ?, at, type, data FROM pictures WHERE doc = ?',
+			[id, from]
+		);
 		return id;
 	})();
 }
@@ -326,7 +335,7 @@ export function purge() {
 		waiting.delete(id);
 		forget(id);
 		db.transaction(() => {
-			for (const t of ['updates', 'snapshots', 'members', 'doc_blobs', 'fts'])
+			for (const t of ['updates', 'snapshots', 'members', 'doc_blobs', 'fts', 'placed', 'pictures'])
 				db.run(`DELETE FROM ${t} WHERE doc = ?`, [id]);
 			db.run('DELETE FROM documents WHERE id = ?', [id]);
 		})();

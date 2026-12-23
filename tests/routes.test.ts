@@ -89,6 +89,7 @@ async function events(
 
 describe('who may do what', () => {
 	const HASH = new Bun.CryptoHasher('sha256').update('blob').digest('hex');
+	const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0]);
 	// method, path, body, then the status for owner, write, read; a stranger gets 404, nobody 401
 	const table: [string, string, RequestInit, number, number, number][] = [
 		['GET', '', {}, 200, 200, 200],
@@ -100,6 +101,9 @@ describe('who may do what', () => {
 		['GET', `/blob/${HASH}`, {}, 200, 200, 200],
 		['POST', '/copy', json({}), 200, 200, 200],
 		['GET', '/zip', {}, 200, 200, 200],
+		['PUT', '/folder', json({ folder: null }, 'PUT'), 200, 200, 200],
+		['PUT', '/picture', bin(PNG), 200, 200, 403],
+		['GET', '/picture', {}, 200, 200, 200],
 		['POST', '/restore', {}, 200, 403, 403],
 		['DELETE', '', {}, 200, 403, 403]
 	];
@@ -114,6 +118,7 @@ describe('who may do what', () => {
 					id
 				);
 				await s.as('owner')(`/api/doc/${id}/blob`, bin(new TextEncoder().encode('blob')));
+				await s.as('owner')(`/api/doc/${id}/picture`, { ...bin(PNG), method: 'PUT' });
 				const stop = new AbortController();
 				const r = await s.as(user)(`/api/doc/${id}${path}`, {
 					...init,
@@ -306,6 +311,34 @@ describe('documents', () => {
 			expect((await s.as('owner')(p)).status).toBe(404);
 			expect((await s.as(null)(p)).status).toBe(401);
 		}
+	});
+	test('folders', async () => {
+		const fay = s.as('fay');
+		type L = {
+			docs: { id: string; folder: string | null }[];
+			folders: { id: string; name: string }[];
+		};
+		const all = async () => (await (await fay('/api/doc')).json()) as L;
+		const { id: f } = (await (await fay('/api/folder', json({ name: ' Uni ' }))).json()) as {
+			id: string;
+		};
+		const { id: g } = (await (
+			await fay('/api/folder', json({ name: 'Num', parent: f }))
+		).json()) as { id: string };
+		const { id } = (await (await fay('/api/doc', json({ title: 'T', folder: g }))).json()) as {
+			id: string;
+		};
+		expect(await all()).toMatchObject({
+			docs: [{ id, folder: g }],
+			folders: [{ name: 'Num' }, { name: 'Uni' }]
+		});
+		expect((await fay(`/api/folder/${f}`, json({ parent: g }, 'PATCH'))).status).toBe(400);
+		expect((await fay(`/api/folder/${f}`, json({ name: 'Uni 2' }, 'PATCH'))).status).toBe(200);
+		expect((await s.as('eve')(`/api/folder/${f}`, json({ name: 'x' }, 'PATCH'))).status).toBe(400);
+		expect((await fay(`/api/doc/${id}/folder`, json({ folder: 'nope' }, 'PUT'))).status).toBe(400);
+		expect((await fay(`/api/doc/${id}/folder`, json({ folder: f }, 'PUT'))).status).toBe(200);
+		expect((await fay(`/api/folder/${f}`, { method: 'DELETE' })).status).toBe(200);
+		expect((await all()).docs[0].folder).toBeNull();
 	});
 	test('trash: marked in the list, restorable, removed after 30 days', async () => {
 		const id = await make('tom', 'Old');

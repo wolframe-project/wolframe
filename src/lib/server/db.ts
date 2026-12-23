@@ -40,6 +40,18 @@ db.run('CREATE INDEX IF NOT EXISTS members_user ON members (user)');
 db.run(`CREATE TABLE IF NOT EXISTS doc_blobs (
 	doc TEXT NOT NULL, hash TEXT NOT NULL, PRIMARY KEY (doc, hash)
 )`);
+// every user's own order: a shared document can be in another folder for each of them
+db.run(`CREATE TABLE IF NOT EXISTS folders (
+	id TEXT PRIMARY KEY, user TEXT NOT NULL, name TEXT NOT NULL, parent TEXT
+)`);
+db.run('CREATE INDEX IF NOT EXISTS folders_user ON folders (user)');
+db.run(`CREATE TABLE IF NOT EXISTS placed (
+	user TEXT NOT NULL, doc TEXT NOT NULL, folder TEXT NOT NULL, PRIMARY KEY (user, doc)
+)`);
+// the first page, made by the browser
+db.run(`CREATE TABLE IF NOT EXISTS pictures (
+	doc TEXT PRIMARY KEY, at TEXT NOT NULL, type TEXT NOT NULL, data BLOB NOT NULL
+)`);
 db.run('CREATE TABLE IF NOT EXISTS packages (name TEXT PRIMARY KEY, doc TEXT NOT NULL)');
 db.run(`CREATE TABLE IF NOT EXISTS releases (
 	name TEXT NOT NULL, version TEXT NOT NULL, by TEXT NOT NULL, at TEXT NOT NULL, blob TEXT NOT NULL,

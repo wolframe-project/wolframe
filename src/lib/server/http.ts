@@ -53,3 +53,9 @@ export const cachedFile = (path: Promise<string | null>) =>
 			headers: { 'content-type': 'application/octet-stream' }
 		});
 	}, 31_536_000);
+
+/** A folder's id in a request; none means the top. */
+export function folderId(v: unknown): string | null {
+	if (v === undefined || v === null) return null;
+	return typeof v === 'string' ? v : error(400, 'Not a folder');
+}
