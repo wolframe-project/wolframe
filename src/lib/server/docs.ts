@@ -1,8 +1,10 @@
 // Documents: the append-only log of Yjs updates, kept in memory as a `Y.Doc` while in use.
+import { readFileSync } from 'node:fs';
 import * as Y from 'yjs';
 import { addBlob, addText, files, guessMain } from '#lib/project.ts';
+import { asText, type Packed } from '#lib/zip.ts';
 import type { Role } from './access.ts';
-import { db, now } from './db.ts';
+import { blobPath, db, now, putBlob } from './db.ts';
 
 const IDLE = 5 * 60_000;
 const SEARCH_DELAY = 2000;
@@ -329,4 +331,26 @@ export function purge() {
 			db.run('DELETE FROM documents WHERE id = ?', [id]);
 		})();
 	}
+}
+
+/** A new document from these files. */
+export const fromFiles = (user: string, title: string, all: Packed[]): string =>
+	db.transaction(() =>
+		create(user, title, (d, id) => {
+			for (const { path, bytes } of all) {
+				const text = asText(path, bytes);
+				if (text === null) addBlob(d, path, putBlob(id, bytes));
+				else addText(d, path, text);
+			}
+		})
+	)();
+
+/** The current files with their bytes. */
+export function packed(id: string): Packed[] {
+	return filesOf(id).flatMap(({ path, text, blob }) => {
+		if (text) return { path, bytes: new TextEncoder().encode(text.toString()) };
+		// named, but not uploaded (yet)
+		if (!hasBlob(id, blob!)) return [];
+		return { path, bytes: new Uint8Array(readFileSync(blobPath(blob!))) };
+	});
 }

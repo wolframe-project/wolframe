@@ -1,4 +1,5 @@
 import { error } from '@sveltejs/kit';
+import { Unavailable } from './packages.ts';
 
 const MB = 2 ** 20;
 export const MAX_UPDATE = 20 * MB;
@@ -31,3 +32,24 @@ export function title(v: unknown, or: string): string {
 	if (typeof v !== 'string') error(400, 'Not a title');
 	return v.replace(/\s+/g, ' ').trim().slice(0, 200) || or;
 }
+
+/** An answer the browser may keep for `seconds`; 502 if what it needs from outside can't be had. */
+export async function cached(get: () => Promise<Response>, seconds: number): Promise<Response> {
+	try {
+		const r = await get();
+		r.headers.set('cache-control', `private, max-age=${seconds}`);
+		return r;
+	} catch (e) {
+		if (!(e instanceof Unavailable)) throw e;
+		console.error(e.message);
+		error(502, 'Not available at the moment');
+	}
+}
+/** A file that never changes under its name. */
+export const cachedFile = (path: Promise<string | null>) =>
+	cached(async () => {
+		const file = (await path) ?? error(404, 'Not found');
+		return new Response(Bun.file(file), {
+			headers: { 'content-type': 'application/octet-stream' }
+		});
+	}, 31_536_000);

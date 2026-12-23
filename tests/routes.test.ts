@@ -99,6 +99,7 @@ describe('who may do what', () => {
 		['POST', '/blob', bin(new TextEncoder().encode('blob')), 200, 200, 403],
 		['GET', `/blob/${HASH}`, {}, 200, 200, 200],
 		['POST', '/copy', json({}), 200, 200, 200],
+		['GET', '/zip', {}, 200, 200, 200],
 		['POST', '/restore', {}, 200, 403, 403],
 		['DELETE', '', {}, 200, 403, 403]
 	];
@@ -271,6 +272,40 @@ describe('documents', () => {
 		expect((await s.as('r')(`/api/doc/${copy}/blob/${hash}`)).status).toBe(200);
 		expect((await s.as('owner')(`/api/doc/${copy}`)).status).toBe(404);
 		expect((await state('r', copy)).seq).toBe(1); // no history
+	});
+	test('a ZIP becomes a document, and comes out the same', async () => {
+		const { unzip, zip } = await import('../src/lib/zip.ts');
+		const given = [
+			{ path: 'bild ä.png', bytes: new Uint8Array([0, 255]) },
+			{ path: 'main.typ', bytes: new TextEncoder().encode('= Größe') }
+		];
+		const r = await s.as('owner')('/api/import?title=Übung%201', bin(zip(given)));
+		const { id } = (await r.json()) as { id: string };
+		expect(await (await s.as('owner')(`/api/doc/${id}`)).json()).toMatchObject({
+			title: 'Übung 1'
+		});
+		expect(main(await open('owner', id)).toString()).toBe('= Größe');
+		const out = await s.as('owner')(`/api/doc/${id}/zip`);
+		expect(out.headers.get('content-disposition')).toBe(
+			`attachment; filename="document.zip"; filename*=UTF-8''%C3%9Cbung%201.zip`
+		);
+		const back = unzip(new Uint8Array(await out.arrayBuffer()));
+		expect(back.map((f) => [f.path, [...f.bytes]])).toEqual(
+			given.map((f) => [f.path, [...f.bytes]])
+		);
+	});
+	test('a refused ZIP says why, and leaves no document', async () => {
+		const r = await s.as('zoe')('/api/import', bin(new TextEncoder().encode('no archive')));
+		expect(r.status).toBe(400);
+		expect(((await r.json()) as { message: string }).message).toContain('not a ZIP');
+		expect(((await (await s.as('zoe')('/api/doc')).json()) as { docs: [] }).docs).toEqual([]);
+		expect((await s.as(null)('/api/import', bin(new Uint8Array()))).status).toBe(401);
+	});
+	test('packages and fonts: only what exists, only when signed in', async () => {
+		for (const p of ['/packages/local/a-1.0.0.tar.gz', '/packages/preview/x', '/fonts/x.otf']) {
+			expect((await s.as('owner')(p)).status).toBe(404);
+			expect((await s.as(null)(p)).status).toBe(401);
+		}
 	});
 	test('trash: marked in the list, restorable, removed after 30 days', async () => {
 		const id = await make('tom', 'Old');
