@@ -39,17 +39,19 @@ export function unzip(bytes: Uint8Array): Packed[] {
 	let [count, size] = [0, 0];
 	let all: Record<string, Uint8Array>;
 	try {
-		all = unzipSync(bytes, {
-			filenameDecoder: name,
-			// called before a file is unpacked
+		// look at the whole list first: nothing is unpacked of what will be refused
+		unzipSync(bytes, {
 			filter: (f) => {
-				if (!wanted(f.name)) return false;
-				if (++count > MAX_FILES) throw new Refused('The ZIP has more than 2,000 files.');
-				size += Math.max(f.originalSize, f.compression ? 0 : f.size);
-				if (size > MAX_BYTES) throw new Refused('The ZIP is larger than 200 MB unpacked.');
-				return true;
+				if (wanted(f.name)) {
+					count++;
+					size += Math.max(f.originalSize, f.compression ? 0 : f.size);
+				}
+				return false;
 			}
 		});
+		if (count > MAX_FILES) throw new Refused('The ZIP has more than 2,000 files.');
+		if (size > MAX_BYTES) throw new Refused('The ZIP is larger than 200 MB unpacked.');
+		all = unzipSync(bytes, { filenameDecoder: name, filter: (f) => wanted(f.name) });
 	} catch (e) {
 		throw e instanceof Refused ? e : new Error('This is not a ZIP file, or it is damaged.');
 	}

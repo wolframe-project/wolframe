@@ -82,7 +82,7 @@ describe('refused, with a reason', () => {
 		expect(z.length).toBeLessThan(2 ** 21);
 		const t = performance.now();
 		expect(() => unzip(z)).toThrow('200 MB');
-		expect(performance.now() - t).toBeLessThan(1000);
+		expect(performance.now() - t).toBeLessThan(100);
 	});
 });
 
