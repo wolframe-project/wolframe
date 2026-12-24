@@ -11,6 +11,8 @@ export function when(iso: string, now = new Date()): string {
 	if (days > 0 && days < 7) return `${fmt(d, { weekday: 'short' })} ${date}`;
 	return d.getFullYear() === now.getFullYear() ? date : `${date} ${d.getFullYear()}`;
 }
+/** Without the year: for days that are near. */
+export const shortDay = (iso: string) => fmt(new Date(iso), { day: 'numeric', month: 'short' });
 /** When something in the trash is removed for good. */
 export function goneOn(deleted: string, now = new Date()): string {
 	const d = new Date(deleted);

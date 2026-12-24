@@ -8,14 +8,20 @@ export type Diagnostic = {
 	path: string | null;
 	from: number;
 	to: number;
+	/** The document to bring back from the trash (added by the client). */
+	restore?: string;
 };
 export type Compiled = {
 	ok: boolean;
 	pages: PageInfo[];
 	diagnostics: Diagnostic[];
-	/** Our own packages that can change (added by the worker): by "@wolframe/name:1.0.0" what the
+	/** The packages it uses, also indirectly: "@markus/sheet:1.0.0". */
+	packages: string[];
+	/** Those of our own that can change (added by the worker): by "@markus/sheet:1.0.0" what the
 	 *  server called this state of them, null = not there. Released ones aren't in it. */
 	live: Record<string, string | null>;
+	/** Those that are in the trash: until when they work, and the document if it is this user's. */
+	trash: Record<string, { until: string; doc: string | null }>;
 };
 export type Completion = {
 	kind: string;

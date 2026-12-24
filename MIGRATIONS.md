@@ -2,6 +2,13 @@
 
 Newest first. Each entry says what changed, whether existing data keeps working, and what to do when upgrading.
 
+## 2026-12-24: Own packages carry their owner's name
+
+**Only if you already use own packages:** change `@wolframe/<name>` to `@<user>/<name>` in the documents that import them, and release them again. Releases made before this can't be imported any more. An older version of Wolframe can't find packages released from now on.
+
+- New table `namespaces`: which user the `markus` in `@markus/sheet:1.0.0` is. Filled as needed (`PRAGMA user_version` is 2 afterwards). Never delete from it: imports would lead to somebody else's packages.
+- `packages.name` and `releases.name` have the namespace in them: `markus/sheet`.
+
 ## 2026-12-24: Round 3, own packages
 
 **No action needed.** The database is extended at the first start. An older version of Wolframe still runs with it, but doesn't notice when a package changes; after going forward again, open and edit such a document once.

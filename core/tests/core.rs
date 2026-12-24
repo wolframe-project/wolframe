@@ -207,9 +207,46 @@ fn a_forgotten_package_is_fetched_again_and_the_others_are_not() {
 
 #[test]
 fn a_missing_package_of_our_own_may_only_be_unreleased() {
-    let mut c = core(&[("/main.typ", "#import \"@wolframe/plots:1.0.0\": *")]);
+    let mut c = core(&[("/main.typ", "#import \"@markus/plots:1.0.0\": *")]);
     let r = c.compile();
-    assert_eq!(r.diagnostics[0].message, "@wolframe/plots:1.0.0 is not found or not released");
+    assert_eq!(r.diagnostics[0].message, "@markus/plots:1.0.0 is not found or not released");
+    assert_eq!(r.packages, ["@markus/plots:1.0.0"]);
+    let mut c = core(&[("/main.typ", "#import \"@preview/plots:1.0.0\": *")]);
+    assert!(c.compile().diagnostics[0].message.starts_with("package not found"));
+}
+
+#[test]
+fn says_which_packages_are_used() {
+    let mut c = with(
+        Box::new(|url| {
+            let (name, lib) = match url {
+                "/packages/ann/one-1.0.0.tar.gz" => ("one", "#import \"@eve/two:1.0.0\": x"),
+                _ => ("two", "#let x = [x]"),
+            };
+            let toml = format!(
+                "[package]\nname = \"{name}\"\nversion = \"1.0.0\"\nentrypoint = \"lib.typ\""
+            );
+            Some(targz(&[("typst.toml", toml.as_bytes()), ("lib.typ", lib.as_bytes())]))
+        }),
+        &[("/main.typ", "#import \"@ann/one:1.0.0\": x\n#x"), ("/b.typ", "")],
+    );
+    let both = ["@ann/one:1.0.0", "@eve/two:1.0.0"];
+    assert_eq!(c.compile().packages, both);
+    // also when nothing, or only something else, has to be computed again
+    assert_eq!(c.compile().packages, both);
+    c.edit("/main.typ", 30, 30, "\nmore").unwrap();
+    let r = c.compile();
+    assert!(r.ok, "{:?}", r.diagnostics);
+    assert_eq!(r.packages, both);
+    // an error hides the import for a while
+    c.edit("/main.typ", 0, 0, "#let\n").unwrap();
+    let r = c.compile();
+    assert!(!r.ok);
+    assert_eq!(r.packages, both);
+    c.set_file("/main.typ", b"#import \"@eve/two:1.0.0\": x\n#x".to_vec()).unwrap();
+    assert_eq!(c.compile().packages, ["@eve/two:1.0.0"]);
+    c.set_file("/main.typ", b"none".to_vec()).unwrap();
+    assert!(c.compile().packages.is_empty());
 }
 
 #[test]

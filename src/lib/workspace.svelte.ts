@@ -16,12 +16,13 @@ import { holdOpen } from './signout.ts';
 import { openDoc, type Sync } from './sync.ts';
 import { unzip, zip, type Packed } from './zip.ts';
 
-/** The files of an `@wolframe` package, null if it can't be had. */
+/** The files of a package of our own (`markus/sheet`), null if it can't be had. */
 async function packageFiles(name: string, version: string): Promise<Packed[] | null> {
-	const url = `/packages/wolframe/${name}-${version}.zip`;
+	const url = `/packages/${name}-${version}.zip`;
 	const r = await fetch(url, { redirect: 'manual' }).catch(() => null);
 	if (!r?.ok) return null;
-	const top = `${name}/${version}/`; // (and `wolframe/`, which `unzip` takes away)
+	// the folders above, except the first one, which `unzip` takes away
+	const top = `${name}/${version}/`.replace(/^.*?\//, '');
 	return unzip(new Uint8Array(await r.arrayBuffer())).map((f) => ({
 		...f,
 		path: f.path.slice(top.length)
@@ -173,7 +174,7 @@ export class Workspace {
 	/** Opens a place in a file; paths start with "/", as the compiler's do, or with a package. `word` is
 	 *  what was clicked. */
 	goto(path: string, at: number, word = '') {
-		const own = /^@wolframe\/(.+?):(.+?)(\/.+)$/.exec(path);
+		const own = /^@(?!preview\/)(.+?):(.+?)(\/.+)$/.exec(path);
 		if (own) return void this.#gotoPackage(own[1], own[2], own[3], at, word);
 		const f = this.files.find((f) => '/' + f.path === path);
 		if (!f) return;
@@ -183,13 +184,21 @@ export class Workspace {
 	/** The package's document, in a new tab. */
 	#gotoPackage(name: string, version: string, path: string, at: number, word: string) {
 		return attempt(async () => {
-			const all = await api<OwnPackage[]>('GET', '/api/packages/wolframe');
-			const mine = all.filter((p) => p.name === name && p.doc);
+			const all = await api<OwnPackage[]>('GET', '/api/packages/own');
+			const mine = all.filter((p) => `${p.ns}/${p.name}` === name && p.doc);
 			const doc = (mine.find((p) => p.version === version) ?? mine[0])?.doc;
-			if (!doc) return void toast(`You can use “${name}”, but not open its document`);
+			if (!doc) return void toast(`You can use “${name.split('/')[1]}”, but not open its document`);
 			if (doc === this.sync.id) return this.land(path, at, word);
 			const to = new URLSearchParams({ file: path, at: String(at), word });
 			window.open(`/d/${doc}?${to}`, '_blank', 'noopener');
+		});
+	}
+	/** Brings a package that this document uses back from the trash. */
+	restorePackage(doc: string) {
+		return attempt(async () => {
+			await api('POST', `/api/doc/${doc}/restore`);
+			window.dispatchEvent(new Event(LIBRARY));
+			await this.compiler?.look();
 		});
 	}
 	/** Opens a place that belongs to another version of the file: where the word is nearest to it,

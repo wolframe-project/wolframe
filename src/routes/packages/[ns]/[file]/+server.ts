@@ -9,13 +9,18 @@ import type { RequestHandler } from './$types';
 const OWN = new RegExp(`^(${NAME})-(${VERSION})\\.(tar\\.gz|zip)$`);
 
 export const GET: RequestHandler = async ({ params, locals, request }) => {
-	if (params.ns !== 'wolframe') return cachedFile(packageFile(params.ns, params.file));
-	const [, name, version, kind] = OWN.exec(params.file) ?? error(404, 'Not found');
+	if (params.ns === 'preview') return cachedFile(packageFile(params.ns, params.file));
+	const [, short, version, kind] = OWN.exec(params.file) ?? error(404, 'Not found');
+	const name = `${params.ns}/${short}`;
 	const found = archive(locals.user.name, name, version) ?? error(404, 'Not found');
 	const headers: Record<string, string> = found.live
 		? // the document as it is now: an open one asks every few seconds whether this has changed
 			{ 'cache-control': 'no-store', 'x-working-copy': found.live }
 		: { 'cache-control': `private, max-age=${FOREVER}` };
+	if (found.trash) {
+		headers['x-trashed-until'] = found.trash.until;
+		if (found.trash.doc) headers['x-document'] = found.trash.doc;
+	}
 	if (kind === 'zip') {
 		headers['content-type'] = 'application/zip';
 		headers['content-disposition'] = `attachment; filename="${params.file}"`;
@@ -27,7 +32,7 @@ export const GET: RequestHandler = async ({ params, locals, request }) => {
 			? zip(
 					(await found.files()).map((f) => ({
 						...f,
-						path: `wolframe/${name}/${version}/${f.path}`
+						path: `${name}/${version}/${f.path}`
 					}))
 				)
 			: await found.bytes();

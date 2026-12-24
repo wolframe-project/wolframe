@@ -12,7 +12,7 @@ Commonplace is single-user: whoever passes Authelia can reach mail, calendar and
 - In Commonplace: a tile, documents in the search, and documents belonging to projects
 - The Rust core (`wolframe-typstcore`) is revived now, not typst.ts
 - **Authelia in front of it provides the accounts**; Wolframe has no login, registration or passwords
-- Own packages have a **namespace of their own, `@wolframe/…`**
+- Own packages have a **namespace for each user, `@markus/…`** (until 2026-12-24: `@wolframe/…` for all)
 - The code lives in `../wolframe`
 - Browsers: **Firefox first, then Chrome**. Safari and the iPad are not a goal
 - Commonplace's search finds titles **and the text inside documents**
@@ -45,7 +45,7 @@ Browser                          Wolframe server (Bun, SQLite)       Commonplace
 CodeMirror ⇄ Y.Doc ── POST ────▶ access check → update log           module "typst"
    │          ▲ └──── SSE ◀───── other people's edits, cursors       GET /api/list (token)
    ▼          │ IndexedDB copy   text projection → FTS, backup       → docs `typst_docs`
-Worker: Rust core (WASM)         /packages (Universe cache, @wolframe)
+Worker: Rust core (WASM)         /packages (Universe cache, own ones)
    → pages (SVG, patched into the page), errors, completion, PDF
 ```
 
@@ -113,10 +113,11 @@ Pictures, fonts and PDFs are blobs by content hash in `DATA_DIR/blobs`. The nigh
 ### Packages
 
 - `@preview/…`: the server downloads a package once from Typst Universe, keeps it in `DATA_DIR/packages` and serves it. Its index feeds the completion.
-- `@wolframe/name:1.0.0`: a document with a `typst.toml` is a package. The name is taken from there. The owner's first release reserves it for this document; no other one can release under it. Once the document is deleted for good, whoever made the last release can go on with the name from another one.
+- `@markus/name:1.0.0`: a document with a `typst.toml` is a package. The name is taken from there, the namespace from its owner's user name (Typst allows no second `/`, so not `@wolframe/markus/name`). A user gets a namespace once and keeps it; what Typst can't read becomes a hyphen, and one that is taken gets a number. The first release reserves the name for this document among those of its owner. Once the document is deleted for good, the owner can go on with the name from another one.
 - **Working copy**: a version that isn't released yet resolves to the live files, for people who can open the package document. For anyone else the error is "not found or not released", the same as for a name that doesn't exist. The sharing dialog warns when a document imports such a package.
 - **Release**: stores a frozen copy, usable by everyone signed in. From then on that version always means the frozen copy, also for its owner; the editor suggests raising the version. Releases stay when their document is deleted.
-- **Outside Wolframe**: a package can be downloaded as a folder for Typst's local package directory (`typst/packages/wolframe/<name>/<version>`), so `@wolframe/…` imports also compile with the Typst CLI. The ZIP of a document brings the packages it imports in `typst-packages/`.
+- **Outside Wolframe**: a package can be downloaded as a folder for Typst's local package directory (`typst/packages/<namespace>/<name>/<version>`), so the imports also compile with the Typst CLI. The ZIP of a document brings the packages it imports in `typst-packages/`.
+- **In the trash**: a working copy still resolves for those who could open the document, with a warning at the import that says until when, and "Restore" for its owner. It isn't offered for new imports.
 - **Changes arrive**: a document that imports a working copy, or a package that isn't there, asks every 3 seconds while it is visible.
 - **Templates**: a new document can start from the folder that `[template]` names.
 
@@ -160,7 +161,7 @@ Document list, file list (new, rename, move, upload, drop), editor, preview, err
 - The sync writes only title, url and edited, so the project chosen here stays. A failed request must throw, never count as an empty list (the same trap as in `dav.ts`).
 - Env `WOLFRAME_URL`, `WOLFRAME_INTERNAL_URL`, `WOLFRAME_TOKEN`, `WOLFRAME_USER`; entries in `MIGRATIONS.md`, `README.md`, `CLAUDE.md`.
 
-**3. Own packages.** `typst.toml`, `@wolframe`, releases, download, completion for them.
+**3. Own packages.** `typst.toml`, own namespaces, releases, download, completion for them.
 
 **4. Co-writers.** The admin's archive page, sharing dialog, roles, live edits, names and cursors, "who changed what lately" from the update log, going back to an earlier state.
 
@@ -182,7 +183,7 @@ Commonplace itself isn't touched before round 2. The uncommitted iPad changes th
 
 ## Verification
 
-- **Core**: `cargo test`, ported from the existing tests, plus binary files, emoji positions, resolution of `@preview` and `@wolframe`, PDF starts with `%PDF`.
+- **Core**: `cargo test`, ported from the existing tests, plus binary files, emoji positions, resolution of `@preview` and own packages, PDF starts with `%PDF`.
 - **Server** (`bun test`): every route against every role, including "no role → 404"; start refused without `PROXY_SECRET`; `Remote-User` without the secret gets 401; an unreleased package is refused to people without access; snapshot plus later updates gives the same text as all updates; list and search routes refuse a wrong token and never show documents of others; the admin gets the archive and 404 everywhere else, others get 404 for it.
 - **Sync**: two `Y.Doc`s with random edits and dropped connections end up equal, also after a server restart.
 - **In the browser** (headless Firefox and Chromium + playwright-core, scratch `DATA_DIR`): type → preview changes; error → jump; upload a picture; import a package; export PDF; two sessions with different `Remote-User` write together; removing one cuts them off at once.

@@ -4,6 +4,7 @@
 import { untrack } from 'svelte';
 import * as Y from 'yjs';
 import { files, type FileEntry } from '../project.ts';
+import { shortDay } from '../when.ts';
 import type {
 	Compiled,
 	Completion,
@@ -28,8 +29,8 @@ type Known = { path: string; text?: Y.Text; blob?: string };
 /** What the server calls the package's state now: null = not there, undefined = no answer. A
  *  release has none, which is a change as well: it is fetched once more, and then kept. */
 async function stateOf(spec: string): Promise<string | null | undefined> {
-	const [, name, version] = /^@wolframe\/(.+):(.+)$/.exec(spec)!;
-	const r = await fetch(`/packages/wolframe/${name}-${version}.tar.gz`, {
+	const [, name, version] = /^@(.+):(.+)$/.exec(spec)!;
+	const r = await fetch(`/packages/${name}-${version}.tar.gz`, {
 		method: 'HEAD',
 		redirect: 'manual'
 	}).catch(() => null);
@@ -284,12 +285,12 @@ export class Compiler {
 			if (!this.#worker || this.#closed) return;
 			this.#compiled = true;
 			if (r.error === undefined) {
-				const { ok, pages, diagnostics, live } = r.value as Compiled;
+				const { ok, pages, diagnostics, live, trash } = r.value as Compiled;
 				this.#live = live;
 				this.#lookLater();
 				if (ok) this.pages = pages;
 				// (their places are those of an older text otherwise)
-				if (version === this.#version) this.problems = diagnostics;
+				if (version === this.#version) this.problems = [...diagnostics, ...this.#trashed(trash)];
 			}
 			if (version !== this.#version) return this.#compile();
 			if (this.#loading.size) return;
@@ -299,6 +300,30 @@ export class Compiler {
 	}
 
 	// ---- packages that can change ----
+
+	/** The warnings about packages in the trash, where they are imported. */
+	#trashed(trash: Compiled['trash']): Diagnostic[] {
+		return Object.entries(trash).map(([spec, { until, doc }]) => {
+			let [path, from]: [string | null, number] = [null, 0];
+			for (const f of files(this.doc)) {
+				const at = f.path.endsWith('.typ') ? f.text!.toString().indexOf(`"${spec}"`) : -1;
+				if (at < 0) continue;
+				[path, from] = ['/' + f.path, at];
+				break;
+			}
+			return {
+				severity: 'warning',
+				message: `${spec} is in the trash`,
+				hints: [`It still works here, until it is gone for good on ${shortDay(until)}.`],
+				path,
+				from,
+				to: path ? from + spec.length + 2 : 0,
+				...(doc && { restore: doc })
+			};
+		});
+	}
+	/** Asks at once whether one has changed. */
+	look = () => this.#lookNow();
 
 	#onVisible = () => {
 		if (!document.hidden) void this.#lookNow();

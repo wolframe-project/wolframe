@@ -61,6 +61,9 @@ db.run(`CREATE TABLE IF NOT EXISTS placed (
 db.run(`CREATE TABLE IF NOT EXISTS pictures (
 	doc TEXT PRIMARY KEY, at TEXT NOT NULL, type TEXT NOT NULL, data BLOB NOT NULL
 )`);
+// whose packages are called `@name/…` (`namespace.ts`): given once and kept
+db.run('CREATE TABLE IF NOT EXISTS namespaces (name TEXT PRIMARY KEY, user TEXT NOT NULL UNIQUE)');
+// here and in `releases` with the namespace: `markus/sheet`
 db.run('CREATE TABLE IF NOT EXISTS packages (name TEXT PRIMARY KEY, doc TEXT NOT NULL)');
 db.run(`CREATE TABLE IF NOT EXISTS releases (
 	name TEXT NOT NULL, version TEXT NOT NULL, by TEXT NOT NULL, at TEXT NOT NULL, blob TEXT NOT NULL,
@@ -73,7 +76,8 @@ for (const c of ['doc TEXT', 'seq INTEGER', 'data TEXT', 'digest TEXT'])
 		!db.query('SELECT 1 FROM pragma_table_info(?) WHERE name = ?').get('releases', c.split(' ')[0])
 	)
 		db.run(`ALTER TABLE releases ADD COLUMN ${c}`);
-// documents with a typst.toml; name and version are null while it is broken
+// documents with a typst.toml, the name as it is in there; name and version are null while it is
+// broken
 db.run(`CREATE TABLE IF NOT EXISTS manifests (
 	doc TEXT PRIMARY KEY, name TEXT, version TEXT, data TEXT NOT NULL
 )`);

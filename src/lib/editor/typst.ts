@@ -101,7 +101,7 @@ export function showProblems(view: EditorView, path: string, all: Diagnostic[]) 
 type Package = { name: string; version: string; description: string };
 /** Our own can appear and change at any time: asked for whenever a list opens. */
 const ownPackages = (): Promise<OwnPackage[]> =>
-	fetch('/api/packages/wolframe', { redirect: 'manual' })
+	fetch('/api/packages/own', { redirect: 'manual' })
 		.then((r) => (r.ok ? r.json() : []))
 		.catch(() => []);
 let packages: Promise<Package[]> | null = null;
@@ -125,13 +125,15 @@ const complete =
 				from: pkg.from + 1,
 				validFor: /^@[\w/-]*(:[\d.]*)?$/,
 				options: [
-					...own.map((p, i) => ({
-						label: `@wolframe/${p.name}:${p.version}`,
-						detail: [!p.released && 'Not released', p.description].filter(Boolean).join(' · '),
-						type: 'namespace',
-						// ours first, in this order: the newest version before the older ones
-						boost: Math.max(1, 99 - i)
-					})),
+					...own
+						.filter((p) => !p.trashed)
+						.map((p, i) => ({
+							label: `@${p.ns}/${p.name}:${p.version}`,
+							detail: [!p.released && 'Not released', p.description].filter(Boolean).join(' · '),
+							type: 'namespace',
+							// ours first, in this order: the newest version before the older ones
+							boost: Math.max(1, 99 - i)
+						})),
 					...universe.map((p) => ({
 						label: `@preview/${p.name}:${p.version}`,
 						detail: p.description,

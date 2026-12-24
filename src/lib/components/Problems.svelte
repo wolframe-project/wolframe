@@ -5,6 +5,7 @@
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import type { Diagnostic } from '#lib/core/types.ts';
 	import type { Workspace } from '#lib/workspace.svelte.ts';
+	import { Button } from './ui/button/index.ts';
 
 	let { ws }: { ws: Workspace } = $props();
 
@@ -44,23 +45,30 @@
 		{#if open}
 			<div class="min-h-0 overflow-auto">
 				{#each all as p, i (i)}
-					<button
-						class="flex w-full items-baseline gap-2.5 border-t px-4 py-1.75 text-left hover:bg-muted"
-						onclick={() => p.path && ws.goto(p.path, p.from)}
-					>
-						{#if p.severity === 'error'}
-							<CircleX class="size-3.5 shrink-0 translate-y-0.5 text-destructive" />
-						{:else}<TriangleAlert
-								class="size-3.5 shrink-0 translate-y-0.5 text-muted-foreground"
-							/>{/if}
-						<span class="min-w-0 flex-1 wrap-anywhere">
-							{p.message}
-							{#each p.hints as hint, i (i)}
-								<span class="block text-muted-foreground">{hint}</span>
-							{/each}
-						</span>
-						<span class="font-mono text-xs text-muted-foreground">{where(p)}</span>
-					</button>
+					<div class="flex items-center border-t hover:bg-muted">
+						<button
+							class="flex min-w-0 flex-1 items-baseline gap-2.5 px-4 py-1.75 text-left"
+							onclick={() => p.path && ws.goto(p.path, p.from)}
+						>
+							{#if p.severity === 'error'}
+								<CircleX class="size-3.5 shrink-0 translate-y-0.5 text-destructive" />
+							{:else}<TriangleAlert
+									class="size-3.5 shrink-0 translate-y-0.5 text-muted-foreground"
+								/>{/if}
+							<span class="min-w-0 flex-1 wrap-anywhere">
+								{p.message}
+								{#each p.hints as hint, i (i)}
+									<span class="block text-muted-foreground">{hint}</span>
+								{/each}
+							</span>
+							<span class="font-mono text-xs text-muted-foreground">{where(p)}</span>
+						</button>
+						{#if p.restore}
+							<Button variant="outline" class="mr-4" onclick={() => ws.restorePackage(p.restore!)}>
+								Restore
+							</Button>
+						{/if}
+					</div>
 				{/each}
 			</div>
 		{/if}

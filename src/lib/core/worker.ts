@@ -6,13 +6,17 @@ import type { Compiled } from './types.ts';
 
 let missing = 0; // when a package last couldn't be fetched
 const live = new Map<string, string | null>(); // see `Compiled.live`
+const trash = new Map<string, Compiled['trash'][string]>();
 Object.assign(globalThis, {
 	/** Called by the core, which can't wait for a promise. */
 	wolframeFetch(url: string) {
 		const x = new XMLHttpRequest();
-		const own = /^\/packages\/wolframe\/(.+)-(.+)\.tar\.gz$/.exec(url);
-		const spec = own && `@wolframe/${own[1]}:${own[2]}`;
-		if (spec) live.set(spec, null);
+		const own = /^\/packages\/(?!preview\/)(.+)-(.+)\.tar\.gz$/.exec(url);
+		const spec = own && `@${own[1]}:${own[2]}`;
+		if (spec) {
+			live.set(spec, null);
+			trash.delete(spec);
+		}
 		try {
 			x.open('GET', url, false);
 			x.responseType = 'arraybuffer';
@@ -21,6 +25,8 @@ Object.assign(globalThis, {
 				const state = x.getResponseHeader('x-working-copy');
 				if (spec && state) live.set(spec, state);
 				else if (spec) live.delete(spec);
+				const until = x.getResponseHeader('x-trashed-until');
+				if (spec && until) trash.set(spec, { until, doc: x.getResponseHeader('x-document') });
 				return new Uint8Array(x.response);
 			}
 		} catch {
@@ -56,7 +62,10 @@ const ops = {
 			for (const [spec, state] of live) if (state === null) live.delete(spec);
 			core.retryPackages();
 		}
-		return { ...core.compile(), live: Object.fromEntries(live) };
+		const done: Compiled = core.compile();
+		const used = <T>(all: Map<string, T>) =>
+			Object.fromEntries([...all].filter(([spec]) => done.packages.includes(spec)));
+		return { ...done, live: used(live), trash: used(trash) };
 	},
 	/** It has changed: fetched again when it is used next. */
 	forgetPackage(spec: string) {

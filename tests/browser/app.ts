@@ -643,7 +643,7 @@ await run([
 			await page.getByText('Only small letters, digits').waitFor();
 			equal(await button(page, 'Create').isDisabled(), true);
 			await page.getByLabel('Name', { exact: true }).fill(name);
-			await page.getByText(`Imported as @wolframe/${name}:0.1.0`).waitFor();
+			await page.getByText(`Imported as @markus/${name}:0.1.0`).waitFor();
 			await button(page, 'Create').click();
 			await page.waitForURL('**/d/*');
 			await settled(page);
@@ -653,7 +653,9 @@ await run([
 
 			// released for the first time
 			await button(page, 'Release…').click();
-			await dialog(page).getByText(`#import "@wolframe/${name}:0.1.0": *`).waitFor();
+			await dialog(page).getByText(`#import "@markus/${name}:0.1.0": *`).waitFor();
+			await dialog(page).getByText('All 4 files of this document go out, drafts too.').waitFor();
+			await dialog(page).getByText('example.typ, lib.typ, template/main.typ, typst.toml').waitFor();
 			await button(page, 'Release 0.1.0').click();
 			await dialog(page).getByText('Nothing has changed since then.').waitFor();
 			await button(page, 'Done').click();
@@ -664,6 +666,7 @@ await run([
 			await page.getByText("Your changes aren't in 0.1.0").waitFor();
 			await button(page, 'Release…').click();
 			await dialog(page).getByText('0.2.0').click();
+			await dialog(page).getByText('All 4 files of this document go out, drafts too.').waitFor();
 			await button(page, 'Release 0.2.0').click();
 			await dialog(page).getByText('Nothing has changed since then.').waitFor();
 			equal(
@@ -675,7 +678,7 @@ await run([
 			await button(page, 'Done').click();
 			const now = await stored(app, pkg);
 			ok(now['typst.toml'].includes('version = "0.2.0"'));
-			ok(now['template/main.typ'].includes(`"@wolframe/${name}:0.2.0"`));
+			ok(now['template/main.typ'].includes(`"@markus/${name}:0.2.0"`));
 
 			// only the number; then a mistake in typst.toml
 			await write(page, '\n#let most = 2');
@@ -714,8 +717,45 @@ await run([
 			await button(page, 'More').click();
 			const z = await downloaded(page, () => item(page, 'Download as ZIP').click());
 			const inside = unzip(new Uint8Array(z.bytes)).map((f) => f.path);
-			ok(inside.includes(`typst-packages/wolframe/${name}/0.2.0/lib.typ`), inside.join());
+			ok(inside.includes(`typst-packages/markus/${name}/0.2.0/lib.typ`), inside.join());
 			ok(inside.includes('typst-packages/README.txt'));
+		}
+	],
+	[
+		'own packages: one in the trash still works, with a warning, and can be restored',
+		async (page, app) => {
+			const name = `trash-${page.context().browser()!.browserType().name()}`;
+			const pkg = await app.doc({
+				'typst.toml': `[package]\nname = "${name}"\nversion = "1.0.0"\nentrypoint = "lib.typ"`,
+				'lib.typ': '#let thing = [Thing]'
+			});
+			const line = `#import "@markus/${name}:1.0.0": thing`;
+			await open(page, app, await app.doc({ 'main.typ': `${line}\n#thing` }));
+			await settled(page);
+			deepEqual(await problems(page), []);
+			const trash = () =>
+				app.as(`/api/doc/${pkg}`, {
+					method: 'DELETE',
+					headers: { 'content-type': 'application/json' }
+				});
+			equal((await trash()).status, 200);
+			const list = page.getByRole('region', { name: 'Problems' });
+			await list.getByText(`@markus/${name}:1.0.0 is in the trash`).waitFor();
+			await list.getByText(/^It still works here, until it is gone for good on \d+ \w+/).waitFor();
+			await list.getByText('main.typ:1').waitFor();
+			await page.locator('.cm-problem-warning').first().waitFor();
+			if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${name}.png` });
+			await list.getByRole('button', { name: 'Restore' }).click();
+			await list.waitFor({ state: 'detached' });
+			equal((await app.as(`/api/doc/${pkg}/state`)).status, 200);
+			// without the import nothing is said about it
+			await trash();
+			await list.waitFor();
+			await page.evaluate(() => {
+				const t = (document.querySelector('[data-workspace]') as any).workspace.file.text;
+				t.delete(0, t.length);
+			});
+			await list.waitFor({ state: 'detached' });
 		}
 	],
 	[
@@ -730,7 +770,7 @@ await run([
 			await open(page, app, await app.doc({ 'main.typ': '' }));
 			await write(page, `#import "@${name}`);
 			const li = page.locator('.cm-tooltip-autocomplete li').first();
-			await li.getByText(`@wolframe/${name}:1.0.0`).waitFor();
+			await li.getByText(`@markus/${name}:1.0.0`).waitFor();
 			ok((await li.textContent())!.includes('Not released · Boxes'));
 			await page.waitForTimeout(100);
 			await li.click();
@@ -794,7 +834,7 @@ await run([
 			await open(
 				page,
 				app,
-				await app.doc({ 'main.typ': `#import "@wolframe/eve-${name}:1.0.0": thing\n#thing` })
+				await app.doc({ 'main.typ': `#import "@eve/eve-${name}:1.0.0": thing\n#thing` })
 			);
 			await word.click({ modifiers: [mod] });
 			await page.getByText(`You can use “eve-${name}”, but not open its document`).waitFor();

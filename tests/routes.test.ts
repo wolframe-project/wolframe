@@ -385,7 +385,7 @@ describe('own packages', () => {
 		const r = await s.as(user)('/api/import?title=Sheets', bin(bytes));
 		return ((await r.json()) as { id: string }).id;
 	};
-	const url = (version: string, ext = 'tar.gz') => `/packages/wolframe/sheet-${version}.${ext}`;
+	const url = (version: string, ext = 'tar.gz') => `/packages/pia/sheet-${version}.${ext}`;
 	const release = (user: string, id: string, version: string) =>
 		s.as(user)(`/api/doc/${id}/release`, json({ version }));
 
@@ -418,7 +418,7 @@ describe('own packages', () => {
 		expect(free.headers.get('x-working-copy')).toBeNull();
 		expect(free.headers.get('cache-control')).toBe('private, max-age=31536000');
 
-		const all = (await (await s.as('eve')('/api/packages/wolframe')).json()) as object[];
+		const all = (await (await s.as('eve')('/api/packages/own')).json()) as object[];
 		expect(all).toMatchObject([{ name: 'sheet', version: '1.0.0', doc: null, template: true }]);
 		const st = (await (await s.as('pia')(`/api/doc/${id}/package`)).json()) as object;
 		expect(st).toMatchObject({ name: 'sheet', changed: false, releases: [{ version: '1.0.0' }] });
@@ -427,18 +427,16 @@ describe('own packages', () => {
 		expect(z.headers.get('content-disposition')).toContain('sheet-1.0.0.zip');
 		const { unzipSync } = await import('fflate');
 		expect(Object.keys(unzipSync(await z.bytes())).sort()).toEqual(
-			['lib.typ', 't/start.typ', 't/sub/b.typ', 'typst.toml'].map(
-				(f) => `wolframe/sheet/1.0.0/${f}`
-			)
+			['lib.typ', 't/start.typ', 't/sub/b.typ', 'typst.toml'].map((f) => `pia/sheet/1.0.0/${f}`)
 		);
 
-		const made = await s.as('eve')('/api/doc', json({ title: 'New', template: 'sheet:1.0.0' }));
+		const made = await s.as('eve')('/api/doc', json({ title: 'New', template: 'pia/sheet:1.0.0' }));
 		const { id: fresh } = (await made.json()) as { id: string };
 		const doc = await open('eve', fresh);
 		expect(files(doc).map((f) => f.path)).toEqual(['start.typ', 'sub/b.typ']);
 		const meta = (await (await s.as('eve')(`/api/doc/${fresh}`)).json()) as { main: string };
 		expect(files(doc).find((f) => f.id === meta.main)!.path).toBe('start.typ');
-		for (const bad of ['sheet:9.0.0', 'nope:1.0.0', '../x', 7])
+		for (const bad of ['pia/sheet:9.0.0', 'nope/sheet:1.0.0', 'sheet:1.0.0', '../x', 7])
 			expect((await s.as('eve')('/api/doc', json({ template: bad }))).status).toBe(404);
 	});
 	test('a new package', async () => {
@@ -448,9 +446,22 @@ describe('own packages', () => {
 		expect([d.title, d.package]).toEqual(['plots', 1]);
 		const all = files(await open('kim', id));
 		expect(all.find((f) => f.id === d.main)!.path).toBe('example.typ');
-		expect((await s.as('kim')('/packages/wolframe/plots-0.1.0.tar.gz')).status).toBe(200);
+		expect((await s.as('kim')('/packages/kim/plots-0.1.0.tar.gz')).status).toBe(200);
 		for (const bad of ['Plots', '', '../x', 7, null])
 			expect((await s.as('kim')('/api/doc', json({ package: bad }))).status).toBe(400);
+	});
+	test('a package in the trash says until when it works, and to its owner which document it is', async () => {
+		const id = await pack('tom', sheet('1.0.0'));
+		await s.as('tom')(`/api/doc/${id}`, {
+			method: 'DELETE',
+			headers: { 'content-type': 'application/json' }
+		});
+		const get = async (user: string) => {
+			const r = await s.as(user)('/packages/tom/sheet-1.0.0.tar.gz', { method: 'HEAD' });
+			return [r.status, r.headers.get('x-trashed-until'), r.headers.get('x-document')];
+		};
+		expect(await get('tom')).toEqual([200, expect.stringMatching(/^\d{4}-.*Z$/), id]);
+		expect(await get('eve')).toEqual([404, null, null]);
 	});
 	test('names that could lead elsewhere', async () => {
 		for (const f of [
@@ -459,24 +470,24 @@ describe('own packages', () => {
 			'sheet-1.0.0',
 			'Sheet-1.0.0.zip'
 		])
-			expect((await s.as('pia')(`/packages/wolframe/${f}`)).status).toBe(404);
+			expect((await s.as('pia')(`/packages/pia/${f}`)).status).toBe(404);
 	});
 	test('the ZIP of a document brings the packages it uses', async () => {
 		const { unzip } = await import('../src/lib/zip.ts');
 		const toml = (n: string) =>
 			`[package]\nname = "${n}"\nversion = "0.1.0"\nentrypoint = "lib.typ"`;
 		// they import each other in a circle
-		await pack('zoe', { 'typst.toml': toml('one'), 'lib.typ': '#import "@wolframe/two:0.1.0"' });
-		await pack('zoe', { 'typst.toml': toml('two'), 'lib.typ': '#import "@wolframe/one:0.1.0"' });
+		await pack('zoe', { 'typst.toml': toml('one'), 'lib.typ': '#import "@zoe/two:0.1.0"' });
+		await pack('zoe', { 'typst.toml': toml('two'), 'lib.typ': '#import "@zoe/one:0.1.0"' });
 		const id = await pack('zoe', {
-			'main.typ': '#import "@wolframe/one:0.1.0": *\n#import "@wolframe/gone:1.0.0"'
+			'main.typ': '#import "@zoe/one:0.1.0": *\n#import "@zoe/gone:1.0.0"'
 		});
 		const get = async (id: string) =>
 			unzip(await (await s.as('zoe')(`/api/doc/${id}/zip`)).bytes())
 				.map((f) => f.path)
 				.sort();
 		const p = (n: string) =>
-			['lib.typ', 'typst.toml'].map((f) => `typst-packages/wolframe/${n}/0.1.0/${f}`);
+			['lib.typ', 'typst.toml'].map((f) => `typst-packages/zoe/${n}/0.1.0/${f}`);
 		expect(await get(id)).toEqual(
 			['main.typ', 'typst-packages/README.txt', ...p('one'), ...p('two')].sort()
 		);

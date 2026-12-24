@@ -7,7 +7,7 @@ Run everything through `nix develop -c …`. Only bun, all dependencies are devD
 ## Rules
 
 - **New or changed screens, dialogs and states go into the design artifact first and need Markus's OK** (`docs/design-round-1.md`).
-- Every document route calls `need()` or `access()` (`server/access.ts`), nothing else decides who may do what. No access and no such document give the same 404. The routes for Commonplace (`server/token.ts`) check only their token, show only what the named user can open, and only read.
+- Every document route calls `need()` or `access()` (`server/access.ts`), nothing else decides who may do what. `access(…, true)` also lets members use what is in the trash: only for imports. No access and no such document give the same 404. The routes for Commonplace (`server/token.ts`) check only their token, show only what the named user can open, and only read.
 - `updates` is append-only. Nothing deletes from it except the purge of the trash after 30 days.
 - A release (`releases`) is never changed or deleted, and outlives its document. Only `src/lib/server/own.ts` decides who gets which package; not there, not released and not yours give the same 404.
 - Changes of the database or of the shape of a document go into `MIGRATIONS.md`.
@@ -18,6 +18,7 @@ Run everything through `nix develop -c …`. Only bun, all dependencies are devD
 
 - `core/`: Rust. `src/lib.rs` is the compiler, `wasm.rs` its JavaScript side. Paths start with `/`, positions are UTF-16.
 - `src/lib/project.ts`: the shape of a document (files by id, `path` and `text` or `blob`), for browser and server.
+- `src/lib/server/namespace.ts`: whose packages are called `@markus/…`. Given once, never changed. `name` is `markus/sheet` in `packages`, `releases` and `own.ts`, but `sheet` in `typst.toml` and `manifests`.
 - `src/lib/package.ts`: what both sides know about own packages; `server/manifest.ts` reads `typst.toml`, `server/own.ts` finds and releases them.
 - `src/lib/sync.ts`: keeps browser, IndexedDB and server equal. `src/lib/server/docs.ts` is the other side.
 - `src/lib/core/client.svelte.ts`: keeps the worker equal to the `Y.Doc`, one compile at a time.

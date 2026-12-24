@@ -6,6 +6,7 @@ import { asText, type Packed } from '#lib/zip.ts';
 import type { Role } from './access.ts';
 import { blobPath, db, now, putBlob, reclaimBlob } from './db.ts';
 import { manifest } from './manifest.ts';
+import { namespaceOf } from './namespace.ts';
 
 const IDLE = 5 * 60_000;
 const SEARCH_DELAY = 2000;
@@ -98,11 +99,15 @@ const store = (id: string, seq: number, user: string, data: Uint8Array) =>
 		data
 	]);
 
+const ownerOf = (id: string) =>
+	db.query<{ owner: string }, [string]>('SELECT owner FROM documents WHERE id = ?').get(id)!.owner;
+
 /** Writes down what `typst.toml` says, with every change: packages are found by it. */
 function noteManifest(id: string, all: FileEntry[]) {
 	const m = manifest(all);
 	if (!m) return void db.run('DELETE FROM manifests WHERE doc = ?', [id]);
 	const [name, version] = 'fault' in m ? [null, null] : [m.name, m.version];
+	namespaceOf(ownerOf(id));
 	db.run(
 		`INSERT INTO manifests (doc, name, version, data) VALUES (?, ?, ?, ?)
 		 ON CONFLICT (doc) DO UPDATE SET name = excluded.name, version = excluded.version,
@@ -110,13 +115,14 @@ function noteManifest(id: string, all: FileEntry[]) {
 		[id, name, version, JSON.stringify(m)]
 	);
 }
-/** At the start, once: documents that had a `typst.toml` before there were packages. */
+/** At the start, once: documents that had a `typst.toml` before there were packages, or before
+ *  their owners had namespaces. */
 export function catchUpManifests() {
-	if (db.query<{ user_version: number }, []>('PRAGMA user_version').get()!.user_version >= 1)
+	if (db.query<{ user_version: number }, []>('PRAGMA user_version').get()!.user_version >= 2)
 		return;
 	for (const { id } of db.query<{ id: string }, []>('SELECT id FROM documents').all())
 		noteManifest(id, filesOf(id));
-	db.run('PRAGMA user_version = 1');
+	db.run('PRAGMA user_version = 2');
 }
 
 /** A new document; `fill` puts its files in (an empty `main.typ` without it). */
@@ -324,6 +330,10 @@ export function setMeta(id: string, { title, main }: { title?: string; main?: st
 	if (main !== undefined) db.run('UPDATE documents SET main = ? WHERE id = ?', [main, id]);
 }
 
+/** How long something stays in the trash. */
+const KEPT = 30 * 86_400_000;
+export const goneAt = (deleted: string) => new Date(Date.parse(deleted) + KEPT).toISOString();
+
 /** Into the trash, or with null out of it. */
 export const setDeleted = (id: string, at: string | null) =>
 	db.run('UPDATE documents SET deleted = ? WHERE id = ?', [at, id]);
@@ -361,7 +371,7 @@ export const hasBlob = (id: string, hash: string) =>
 /** Removes for good what has been in the trash for 30 days. The blobs go with `cleanBlobs()`,
  *  releases stay. */
 export function purge() {
-	const old = new Date(Date.now() - 30 * 86_400_000).toISOString();
+	const old = new Date(Date.now() - KEPT).toISOString();
 	for (const { id } of db
 		.query<{ id: string }, [string]>('SELECT id FROM documents WHERE deleted < ?')
 		.all(old)) {

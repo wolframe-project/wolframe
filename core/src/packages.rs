@@ -1,7 +1,7 @@
 //! Packages, fetched from our own server: `@preview` from its cache of Typst Universe, the
-//! server's own namespace from the documents that are packages.
+//! others, one for each user, from the documents that are packages.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::io::Read;
 use std::sync::{Arc, Mutex};
 
@@ -19,11 +19,13 @@ type Files = HashMap<FileId, File>;
 pub struct Packages {
     fetch: Fetch,
     loaded: Mutex<HashMap<PackageSpec, Result<Arc<Files>, PackageError>>>,
+    /// Asked for since `take_used`, as written in an import.
+    used: Mutex<BTreeSet<String>>,
 }
 
 impl Packages {
     pub fn new(fetch: Fetch) -> Self {
-        Self { fetch, loaded: Mutex::default() }
+        Self { fetch, loaded: Mutex::default(), used: Mutex::default() }
     }
 
     pub fn forget_failed(&self) {
@@ -35,6 +37,11 @@ impl Packages {
         self.loaded.lock().unwrap().remove(spec);
     }
 
+    /// Typst asks for every file it needs in each compile, also for what it has in its cache.
+    pub fn take_used(&self) -> BTreeSet<String> {
+        std::mem::take(&mut self.used.lock().unwrap())
+    }
+
     /// Runs `f` with a file of a package, loading the package at its first use.
     pub fn with<T>(
         &self,
@@ -42,6 +49,7 @@ impl Packages {
         id: FileId,
         f: impl FnOnce(&File) -> FileResult<T>,
     ) -> FileResult<T> {
+        self.used.lock().unwrap().insert(spec.to_string());
         let files = self
             .loaded
             .lock()

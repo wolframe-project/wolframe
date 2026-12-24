@@ -10,7 +10,7 @@ mod packages;
 mod wasm;
 mod world;
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::ops::Range;
 
 use serde::Serialize;
@@ -39,6 +39,8 @@ pub struct Core {
     files: HashMap<FileId, File>,
     main: FileId,
     packages: Packages,
+    /// See `Compiled::packages`.
+    used: BTreeSet<String>,
     /// The last one that compiled: an error in the text leaves it in place.
     doc: Option<PagedDocument>,
     /// Its pages.
@@ -76,6 +78,9 @@ pub struct Compiled {
     /// Of the last document that compiled.
     pub pages: Vec<PageInfo>,
     pub diagnostics: Vec<Diagnostic>,
+    /// The packages it uses, also indirectly ("@markus/sheet:1.0.0"). While something is wrong also
+    /// those of the compiles before: an error can hide an import.
+    pub packages: Vec<String>,
 }
 
 /// A path of the document as Typst's file id.
@@ -94,9 +99,10 @@ fn path_of(id: FileId) -> String {
 /// Our server doesn't tell "not released" from "doesn't exist", so the message names both.
 fn message(typst: &str) -> String {
     typst
-        .strip_prefix("package not found (searched for @wolframe/")
+        .strip_prefix("package not found (searched for ")
         .and_then(|rest| rest.strip_suffix(')'))
-        .map_or_else(|| typst.into(), |p| format!("@wolframe/{p} is not found or not released"))
+        .filter(|spec| !spec.starts_with("@preview/"))
+        .map_or_else(|| typst.into(), |spec| format!("{spec} is not found or not released"))
 }
 
 impl Core {
@@ -108,6 +114,7 @@ impl Core {
             files: HashMap::new(),
             main: file_id("/main.typ").expect("a valid path"),
             packages: Packages::new(fetch),
+            used: BTreeSet::new(),
             doc: None,
             pages: vec![],
             now: None,
@@ -154,7 +161,7 @@ impl Core {
         self.packages.forget_failed();
     }
 
-    /// The package ("@wolframe/name:1.0.0") has changed: fetched again at the next compile.
+    /// The package ("@markus/name:1.0.0") has changed: fetched again at the next compile.
     pub fn forget_package(&mut self, spec: &str) {
         if let Ok(spec) = spec.parse() {
             self.packages.forget(&spec);
@@ -172,6 +179,7 @@ impl Core {
     }
 
     pub fn compile(&mut self) -> Compiled {
+        self.packages.take_used(); // (questions between two compiles also use some)
         let result = typst::compile::<PagedDocument>(&*self);
         let (doc, errors) = match result.output {
             Ok(doc) => (Some(doc), Default::default()),
@@ -180,6 +188,12 @@ impl Core {
         let diagnostics =
             errors.iter().chain(&result.warnings).map(|d| self.diagnostic(d)).collect();
         let ok = doc.is_some();
+        let used = self.packages.take_used();
+        if ok {
+            self.used = used;
+        } else {
+            self.used.extend(used);
+        }
         let mut same = true;
         if ok {
             self.doc = doc;
@@ -194,7 +208,8 @@ impl Core {
         if self.quiet.is_multiple_of(QUIET) {
             comemo::evict(self.cache_age);
         }
-        Compiled { ok, pages: self.pages.clone(), diagnostics }
+        let packages = self.used.iter().cloned().collect();
+        Compiled { ok, pages: self.pages.clone(), diagnostics, packages }
     }
 
     fn pages(&self) -> Vec<PageInfo> {

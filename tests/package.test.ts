@@ -11,7 +11,10 @@ test('names and next versions', () => {
 });
 test('a new package is a valid one', () => {
 	for (const template of [false, true]) {
-		const all = Object.entries(scaffold('sheet', template)).map(([path, text]) => ({ path, text }));
+		const all = Object.entries(scaffold('ann/sheet', template)).map(([path, text]) => ({
+			path,
+			text
+		}));
 		expect(manifest(all)).toEqual({
 			name: 'sheet',
 			version: '0.1.0',
@@ -28,7 +31,7 @@ test('another version: in typst.toml and where the template imports it, and it c
 	addText(
 		d,
 		't/main.typ',
-		'#import "@wolframe/p:1.0.0": a\n#import "@wolframe/pp:1.0.0"\n"@wolframe/p:1.0.0"'
+		'#import "@ann/p:1.0.0": a\n#import "@ann/pp:1.0.0"\n#import "@eve/p:1.0.0"\n"@ann/p:1.0.0"'
 	);
 	const managers = new Map<string, Y.UndoManager>();
 	const undo = (text: Y.Text, id: string) => {
@@ -36,16 +39,16 @@ test('another version: in typst.toml and where the template imports it, and it c
 		return managers.get(id)!;
 	};
 	const of = (path: string) => files(d).find((f) => f.path === path)!;
-	setVersion(files(d), 'p', '1.0.10', undo);
+	setVersion(files(d), 'ann/p', '1.0.10', undo);
 	expect(of('typst.toml').text!.toString()).toBe(toml.replace("'1.0.0'", "'1.0.10'"));
 	expect(of('t/main.typ').text!.toString()).toBe(
-		'#import "@wolframe/p:1.0.10": a\n#import "@wolframe/pp:1.0.0"\n"@wolframe/p:1.0.10"'
+		'#import "@ann/p:1.0.10": a\n#import "@ann/pp:1.0.0"\n#import "@eve/p:1.0.0"\n"@ann/p:1.0.10"'
 	);
 	managers.get(of('typst.toml').id)!.undo();
 	expect(of('typst.toml').text!.toString()).toBe(toml);
 	const none = new Y.Doc();
 	addText(none, 'typst.toml', '[package]\nname = "p"\n[x]\nversion = "1.0.0"');
-	expect(() => setVersion(files(none), 'p', '2.0.0', undo)).toThrow();
+	expect(() => setVersion(files(none), 'ann/p', '2.0.0', undo)).toThrow();
 });
 test('a place that has moved is found again by its name', () => {
 	const text = 'box box-x\n#let box-x = 1\n#let box = 2\n#box';

@@ -40,8 +40,9 @@ export function userOf(req: Request): User | null {
 	return dev ? { name: dev, display: dev } : null;
 }
 
-/** The one place that decides who may do what with a document. */
-export function access(user: string, doc: string): Role | null {
+/** The one place that decides who may do what with a document. In the trash it is there for nobody
+ *  but its owner; only what imports it as a package goes on for the others too (`trash`). */
+export function access(user: string, doc: string, trash = false): Role | null {
 	const d = db
 		.query<{ owner: string; deleted: string | null }, [string]>(
 			'SELECT owner, deleted FROM documents WHERE id = ?'
@@ -49,7 +50,7 @@ export function access(user: string, doc: string): Role | null {
 		.get(doc);
 	if (!d) return null;
 	if (d.owner === user) return 'owner';
-	if (d.deleted) return null;
+	if (d.deleted && !trash) return null;
 	return (
 		db
 			.query<{ role: Role }, [string, string]>(

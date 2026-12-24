@@ -7,8 +7,8 @@ export const NAME = '[a-z][a-z0-9_-]{0,63}';
 export const VERSION = String.raw`(?:0|[1-9]\d{0,8})(?:\.(?:0|[1-9]\d{0,8})){2}`;
 export const isName = (s: string) => new RegExp(`^${NAME}$`).test(s);
 
-export const importLine = (name: string, version: string) =>
-	`#import "@wolframe/${name}:${version}": *`;
+/** `name` with the namespace: `markus/sheet`. */
+export const importLine = (name: string, version: string) => `#import "@${name}:${version}": *`;
 
 /** The versions that can follow: something fixed, something new, something incompatible. */
 export function nextVersions(version: string): [fixed: string, added: string, changed: string] {
@@ -16,11 +16,11 @@ export function nextVersions(version: string): [fixed: string, added: string, ch
 	return [`${a}.${b}.${c + 1}`, `${a}.${b + 1}.0`, `${a + 1}.0.0`];
 }
 
-/** The files of a new package. */
+/** The files of a new package; `name` with the namespace. */
 export function scaffold(name: string, template: boolean): Record<string, string> {
 	const files: Record<string, string> = {
 		'typst.toml': `[package]
-name = "${name}"
+name = "${name.split('/')[1]}"
 version = "0.1.0"
 entrypoint = "lib.typ"
 description = ""
@@ -66,7 +66,7 @@ entrypoint = "main.typ"
 }
 
 /** Writes another version into `typst.toml`, and into what the package's own files import of it
- *  (its template does). As typed: `undo` gives the steps of a file. */
+ *  (its template does); `name` with the namespace. As typed: `undo` gives the steps of a file. */
 export function setVersion(
 	files: FileEntry[],
 	name: string,
@@ -85,7 +85,7 @@ export function setVersion(
 		const at: number[] = [];
 		if (text === toml) at.push(m.index + m[1].length + 1);
 		else if (path.endsWith('.typ')) {
-			const spec = `"@wolframe/${name}:${old}"`;
+			const spec = `"@${name}:${old}"`;
 			const s = text.toString();
 			for (let i = -1; (i = s.indexOf(spec, i + 1)) >= 0;)
 				at.push(i + spec.length - 1 - old.length);

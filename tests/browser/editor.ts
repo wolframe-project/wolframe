@@ -324,7 +324,7 @@ await run([
 				`[package]\nname = "${name}"\nversion = "${v}"\nentrypoint = "lib.typ"\n`;
 			const pkg = await app.doc({ 'typst.toml': toml('1.0.0'), 'lib.typ': '#let x = [One]' });
 			const id = await app.doc({
-				'main.typ': `#import "@wolframe/${name}:1.0.0": x\n#x`
+				'main.typ': `#import "@markus/${name}:1.0.0": x\n#x`
 			});
 			await open(page, app, id);
 			const words = async (s: string, n = 1) =>
@@ -361,7 +361,7 @@ await run([
 			// a version that comes later
 			await page.evaluate((name) => {
 				const t = (document.querySelector('[data-workspace]') as any).workspace.file.text;
-				const s = `"@wolframe/${name}:1.0.0"`;
+				const s = `"@markus/${name}:1.0.0"`;
 				const at = t.toString().indexOf(s) + s.length - 4;
 				t.delete(at, 1);
 				t.insert(at, '1');

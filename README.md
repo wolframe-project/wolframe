@@ -4,7 +4,7 @@ A self-hosted editor for [Typst](https://typst.app): text on the left, the finis
 
 - Documents in folders, search in titles and text, ZIP in and out, a trash for 30 days
 - Several files per document, pictures, your own fonts, packages from Typst Universe
-- Own packages: write a layout once, `#import "@wolframe/name:1.0.0"` in every document, start new ones from its template
+- Own packages: write a layout once, `#import "@your-name/package:1.0.0"` in every document, start new ones from its template
 - Completion, hints, errors with their place, jumps between text and pages
 - Keeps working offline or after the login has ended, and sends the rest later
 - PDF export
@@ -15,12 +15,13 @@ For Firefox and Chrome. Safari was much slower in tests ([measurements](docs/rou
 
 ## Own packages
 
-A document with a [`typst.toml`](https://github.com/typst/packages/blob/main/docs/manifest.md) at its top is a package; "New" → "New package…" makes one with a small example in it. Others import it as `@wolframe/<name>:<version>`.
+A document with a [`typst.toml`](https://github.com/typst/packages/blob/main/docs/manifest.md) at its top is a package; "New" → "New package…" makes one with a small example in it. Others import it as `@<user>/<name>:<version>`, e.g. `@anna/sheet:1.0.0`. The part for the user is made from the user name of the document's owner, once and for good; what Typst can't read in it becomes a hyphen (`anna.b` → `anna-b`).
 
 - **Until a version is released** it is the document as it is now: whoever can open the document can import it, and open documents follow its changes within seconds.
-- **"Release…" freezes the version** for everybody who can sign in. It never changes again and can't be deleted, not even with its document. What you change afterwards needs a new number, which the dialog writes for you. The name then belongs to this document.
+- **"Release…" freezes the version** for everybody who can sign in. It never changes again and can't be deleted, not even with its document. All files of the document are in it. What you change afterwards needs a new number, which the dialog writes for you. Of your documents, only this one can release under the name from then on.
+- **In the trash** a package that isn't released still works where it is imported, with a warning, until it is gone for good after 30 days.
 - **Templates**: the folder named under `[template]` is what "New" → "From a template…" copies.
-- **Without Wolframe**: the ZIP of a document brings its packages along (`typst compile --package-path typst-packages main.typ`). A release can also be downloaded in the release dialog; unpack it into Typst's folder for local packages (`~/.local/share/typst/packages`, on a Mac `~/Library/Application Support/typst/packages`), and `@wolframe/…` works in every document on that computer.
+- **Without Wolframe**: the ZIP of a document brings its packages along (`typst compile --package-path typst-packages main.typ`). A release can also be downloaded in the release dialog; unpack it into Typst's folder for local packages (`~/.local/share/typst/packages`, on a Mac `~/Library/Application Support/typst/packages`), and `@<user>/…` works in every document on that computer.
 
 ## Deployment
 

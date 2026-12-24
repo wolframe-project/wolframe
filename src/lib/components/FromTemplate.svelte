@@ -18,15 +18,20 @@
 		close: () => void;
 	} = $props();
 
+	const key = (p: OwnPackage) => `${p.ns}/${p.name}`;
 	/** Of each package the newest release that has a template, else what isn't released yet. */
 	const all = $derived.by(() => {
 		const by = new Map<string, OwnPackage>();
 		for (const p of packages ?? [])
-			if (p.template && (!by.has(p.name) || (p.released && !by.get(p.name)!.released)))
-				by.set(p.name, p);
+			if (
+				p.template &&
+				!p.trashed &&
+				(!by.has(key(p)) || (p.released && !by.get(key(p))!.released))
+			)
+				by.set(key(p), p);
 		return [...by.values()];
 	});
-	const spec = (p: OwnPackage) => `${p.name}:${p.version}`;
+	const spec = (p: OwnPackage) => `${key(p)}:${p.version}`;
 	let picked = $state('');
 	const chosen = $derived(all.some((p) => spec(p) === picked) ? picked : all[0] && spec(all[0]));
 	function go() {
@@ -43,7 +48,7 @@
 			aria-label="Template"
 			class="-mx-1 mt-2.5 grid max-h-[60vh] grid-cols-2 gap-2.5 overflow-auto p-1 sm:grid-cols-3"
 		>
-			{#each all as p (p.name)}
+			{#each all as p (key(p))}
 				<label
 					ondblclick={go}
 					class="block rounded-[10px] p-2 has-checked:bg-muted has-checked:ring-[1.5px] has-checked:ring-ring"

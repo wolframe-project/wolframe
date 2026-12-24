@@ -17,6 +17,9 @@
 	let { ws, open = $bindable() }: { ws: Workspace; open: boolean } = $props();
 
 	const p = $derived(ws.pack);
+	const full = $derived(`${p?.ns}/${p?.name}`);
+	/** All of them go out. */
+	const paths = $derived(ws.files.map((f) => f.path).sort());
 	const owner = $derived(ws.sync.role === 'owner');
 	const released = $derived(!!p?.releases.some((r) => r.version === p.version));
 	/** Released, and changed since: it needs another number. */
@@ -75,16 +78,19 @@
 			ws.pack = await api<Status>('POST', `/api/doc/${ws.sync.id}/release`, { version });
 		});
 	function number() {
-		setVersion(ws.files, p!.name!, next[kind], (text, id) => ws.undoOf(text, id));
+		setVersion(ws.files, full, next[kind], (text, id) => ws.undoOf(text, id));
 	}
 </script>
 
-{#snippet note(Icon: Component<{ class?: string }>, text: string, bad = false)}
+{#snippet note(Icon: Component<{ class?: string }>, text: string, bad = false, more = '')}
 	<div
 		class={['mt-3 flex gap-2.25 rounded-[9px] px-3 py-2.25', bad ? 'bg-destructive/8' : 'bg-muted']}
 	>
 		<Icon class="mt-0.5 size-3.75 shrink-0 {bad ? 'text-destructive' : ''}" />
-		<span class="min-w-0 flex-1 wrap-anywhere">{text}</span>
+		<span class="min-w-0 flex-1 wrap-anywhere">
+			{text}
+			{#if more}<span class="block max-h-24 overflow-auto text-muted-foreground">{more}</span>{/if}
+		</span>
 	</div>
 {/snippet}
 {#snippet earlier()}
@@ -98,7 +104,7 @@
 						<span class="flex-1 text-muted-foreground">{when(r.at)}</span>
 						<ImportLine name={r.name} version={r.version} short />
 						<a
-							href="/packages/wolframe/{r.name}-{r.version}.zip"
+							href="/packages/{r.name}-{r.version}.zip"
 							download
 							title="Download for the Typst CLI"
 							aria-label="Download {r.version}"
@@ -114,6 +120,12 @@
 {/snippet}
 {#snippet about(text: string)}<p class="mt-1.5 text-muted-foreground">{text}</p>{/snippet}
 {#snippet notes()}
+	{@render note(
+		TriangleAlert,
+		`All ${paths.length} files of this document go out, drafts too.`,
+		false,
+		paths.join(', ')
+	)}
 	{#if errors}{@render note(TriangleAlert, `The document has ${count(errors, 'error')}.`)}{/if}
 	{#if sending}{@render note(RefreshCw, 'Your last changes are still being sent.')}{/if}
 {/snippet}
@@ -122,7 +134,7 @@
 	<Sheet {open} {title} {close}>
 		{#if released && !p.changed}
 			{@render about('Nothing has changed since then.')}
-			<ImportLine name={p.name!} version={p.version!} />
+			<ImportLine name={full} version={p.version!} />
 			{@render earlier()}
 		{:else if !owner}
 			{@render about(
@@ -131,7 +143,7 @@
 					: `Only ${ws.info?.owner} can release it. Until then, only people who can open this document can import it.`
 			)}
 			{#if inTheWay}{@render note(CircleX, inTheWay, true)}
-			{:else}<ImportLine name={p.name!} version={p.version!} />{/if}
+			{:else}<ImportLine name={full} version={p.version!} />{/if}
 			{@render earlier()}
 		{:else if raise}
 			{@render about(
@@ -160,7 +172,7 @@
 			{#if inTheWay}{@render note(CircleX, inTheWay, true)}
 			{:else}
 				{@render notes()}
-				<ImportLine name={p.name!} version={p.version!} />
+				<ImportLine name={full} version={p.version!} />
 			{/if}
 		{/if}
 		{#snippet buttons()}

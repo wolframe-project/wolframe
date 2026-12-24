@@ -130,7 +130,7 @@
 	const blank = () => make();
 	const fromTemplate = () =>
 		attempt(async () => {
-			templates = await api<OwnPackage[]>('GET', '/api/packages/wolframe');
+			templates = await api<OwnPackage[]>('GET', '/api/packages/own');
 		});
 	const copyOf = (id: string) =>
 		attempt(async () => {
