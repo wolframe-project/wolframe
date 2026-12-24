@@ -16,7 +16,7 @@
 - Local commits, nothing pushed.
 - **New or changed screens need Markus's OK on the design artifact first** (Task 2, before Tasks 5 and 6).
 - Everything through `nix develop -c`, bun only, a scratch `DATA_DIR` for tests, servers and builds. Browser checks in Firefox, then Chromium.
-- The two routes only read, check only their token, and show only what the named user can open.
+- The token routes only read, check only their token, and show only what the named user can open.
 - The sync writes only `title`, `url`, `edited` and `gone`; `projectId` belongs to Commonplace.
 - A failed request throws. It never counts as an empty list.
 - Commonplace works fully with Wolframe stopped, and its search waits at most 300 ms for it.
@@ -93,6 +93,18 @@ Proposed there: name "Typst", shortcut `g y`.
 
 - [ ] Draw, look at it in both themes, fix, give Markus the link
 - [ ] After his OK: note link, version and decisions in `docs/design-round-2.md`, commit. If he picks B, write its route and its tests into this plan before Task 5
+
+### Task 2b: The first pages (variant B, chosen by Markus on 2026-12-24)
+
+**Files:** Wolframe: create `src/routes/api/picture/+server.ts`, modify `src/lib/server/token.ts`, `tests/token.test.ts`. Commonplace: create `src/routes/api/typst/picture/[id]/+server.ts`, modify `wolframe.ts`, `TypstDoc`, `tests/typst.test.ts`.
+
+**Interfaces, produced:**
+- Wolframe: list entries get `picture: string | null` (when it was made); `GET /api/picture?user=&id=` → the image, 404 without one, without access, or in the trash; same token
+- Commonplace: `TypstDoc.picture?: string | null`; `picture(id: string, limit = 5000): Promise<Response>`; `GET /api/typst/picture/<id>?at=<picture>`, kept by the browser for good under that address
+
+- [ ] **Tests**, Wolframe: own and shared documents' pictures; a stranger's, one in the trash, an unknown id, none made → 404; without the token 401
+- [ ] **Tests**, Commonplace: PNG and WebP pass with their type and `nosniff`; SVG, HTML, more than 1 MB, a redirect, no answer → 404 or 502, never the content; an id not in the list, or `gone` → 404 without asking; the sync takes a new `picture` over and refuses one that isn't a date
+- [ ] Fail, implement, pass, commit in both
 
 ### Task 3: Commonplace: the collection and its sync
 

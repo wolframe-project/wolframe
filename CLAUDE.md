@@ -1,6 +1,6 @@
 # Wolframe
 
-Typst editor: SvelteKit (client-side only) + Bun + SQLite, Typst as WASM in a worker, Yjs for the text. Design and plans are in `docs/superpowers/`, the approved look in `docs/design-round-1.md`.
+Typst editor: SvelteKit (client-side only) + Bun + SQLite, Typst as WASM in a worker, Yjs for the text. Design and plans are in `docs/superpowers/`, the approved look in `docs/design-round-1.md` and `docs/design-round-2.md`.
 
 Run everything through `nix develop -c …`. Only bun, all dependencies are devDependencies (the build bundles them). Checks are listed in `README.md`.
 
