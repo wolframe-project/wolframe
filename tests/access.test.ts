@@ -1,6 +1,6 @@
 import './setup.ts';
 import { afterEach, describe, expect, test } from 'bun:test';
-import { copyFileSync, existsSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, readdirSync, rmSync, writeFileSync, utimesSync } from 'node:fs';
 import { join } from 'node:path';
 import { access, need, userOf } from '../src/lib/server/access.ts';
 import { backup, blobPath, cleanBlobs, DATA_DIR, db, putBlob } from '../src/lib/server/db.ts';
@@ -118,6 +118,11 @@ describe('blobs and backups', () => {
 		db.run('DELETE FROM doc_blobs WHERE hash = ?', [old]);
 		const never = putBlob('d1', bytes('nowhere'));
 		db.run('DELETE FROM doc_blobs WHERE hash = ?', [never]);
+		// a new one stays: the database may have been restored from before its upload
+		cleanBlobs();
+		expect(existsSync(blobPath(never))).toBe(true);
+		const long = new Date(Date.now() - 16 * 86_400_000);
+		for (const h of [old, now, never]) utimesSync(blobPath(h), long, long);
 		cleanBlobs();
 		expect([old, now, never].map((h) => existsSync(blobPath(h)))).toEqual([true, true, false]);
 		for (const f of readdirSync(join(DATA_DIR, 'backups'))) rmSync(join(DATA_DIR, 'backups', f));

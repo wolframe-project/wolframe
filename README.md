@@ -36,7 +36,7 @@ The first build takes a while: it compiles Typst. The container listens on port 
 
 ### Nginx Proxy Manager + Authelia
 
-1. In NPM add a proxy host `wolframe.example.com` → `wolframe`, port `3000`, with SSL.
+1. In NPM add a proxy host `wolframe.example.com` → `wolframe`, port `3000`, with SSL and **HTTP/2 Support** switched on. Without HTTP/2 a browser opens only about six connections, every open document needs one of them, and with six tabs nothing is saved any more.
 2. Add the Authelia snippets from the [Authelia NPM guide](https://www.authelia.com/integration/proxies/nginx-proxy-manager/) and put this in the host's **Advanced** tab:
 
 ```nginx
@@ -56,7 +56,6 @@ location ~ ^/api/doc/[^/]+/events$ {
     include /snippets/authelia-authrequest.conf;
     proxy_set_header X-Proxy-Secret "<the PROXY_SECRET value>";
     proxy_buffering off;
-    proxy_read_timeout 1h;
     proxy_pass $forward_scheme://$server:$port;
 }
 ```
@@ -81,9 +80,9 @@ and `default_policy: deny`. Only then add the co-writer to the rule for Wolframe
 
 ### Data and backups
 
-`data/` holds `wolframe.db`, `blobs/` (pictures, fonts, PDFs by content), `packages/` and `fonts/` (downloaded, can be deleted) and `backups/`: the database of the last 14 nights. These are on the same disk, so **back up the whole folder** to another machine. To restore, stop the container and put a file from `backups/` in the place of `wolframe.db` (and delete `wolframe.db-wal` and `-shm`); browsers that have newer text send it again when the document is opened.
+`data/` holds `wolframe.db`, `blobs/` (pictures, fonts, PDFs by content), `packages/` and `fonts/` (downloaded, can be deleted) and `backups/`: the database of the last 14 nights. These are on the same disk, so **back up the whole folder** to another machine. To restore, stop the container and put a file from `backups/` in the place of `wolframe.db` (owned by uid 1000), and delete `wolframe.db-wal` and `-shm`. Browsers that have newer text send it again when the document is opened, and pictures uploaded in the last 14 days come back with it. A document made after the backup is only in the browser it was written in: open its address there, and the editor offers to save it as a new one.
 
-The server downloads packages from `packages.typst.org` and fonts from GitHub, each once.
+The server downloads packages from `packages.typst.org` and fonts from `cdn.jsdelivr.net`, each once.
 
 ## Development
 

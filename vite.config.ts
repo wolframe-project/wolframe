@@ -26,6 +26,7 @@ export default defineConfig({
 					'style-src': ['self', 'unsafe-inline'],
 					'img-src': ['self', 'data:', 'blob:'],
 					'font-src': ['self', 'data:'],
+					'frame-src': ['blob:'], // uploaded PDFs, see FileView.svelte
 					'frame-ancestors': ['none']
 				}
 			}

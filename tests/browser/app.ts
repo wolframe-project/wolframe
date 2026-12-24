@@ -399,6 +399,105 @@ await run([
 		}
 	],
 	[
+		'signing out in one tab: the other goes too, with what was typed kept or sent',
+		async (page, app) => {
+			const context = page.context();
+			await context.route('http://auth.test/**', (r) => r.fulfill({ body: 'bye' }));
+			const id = await app.doc({ 'main.typ': 'a' });
+			await open(page, app, id);
+			const other = await context.newPage();
+			await other.goto(app.url);
+			app.blocked.set(id, 502);
+			await write(page, 'b');
+			await page.getByText('Offline, kept in this browser').waitFor();
+			await button(other, 'More').click();
+			await item(other, 'Sign out').click();
+			await button(other, 'Keep and sign out').click();
+			await other.waitForURL('http://auth.test/logout');
+			await page.waitForURL('http://auth.test/logout');
+			app.blocked.delete(id);
+			await open(page, app, id);
+			equal(await source(page), 'ab');
+			equal((await stored(app, id))['main.typ'], 'ab');
+		}
+	],
+	[
+		'the copy is deleted under an open document: typing goes on',
+		async (page, app) => {
+			const id = await app.doc({ 'main.typ': 'a' });
+			await open(page, app, id);
+			await page.evaluate(async (id) => {
+				const name = (await indexedDB.databases()).find((d) => d.name!.includes(id))!.name!;
+				await new Promise((ok) => (indexedDB.deleteDatabase(name).onsuccess = ok));
+			}, id);
+			await write(page, 'bcd');
+			await settled(page);
+			equal(await page.locator('.cm-content').textContent(), 'abcd');
+			equal((await stored(app, id))['main.typ'], 'abcd');
+		}
+	],
+	[
+		'typed offline, then back to the list: sent from there',
+		async (page, app) => {
+			const id = await app.doc({ 'main.typ': 'a' });
+			await open(page, app, id);
+			app.blocked.set(id, 502);
+			await write(page, 'b');
+			await page.getByText('Offline, kept in this browser').waitFor();
+			await page.getByRole('link', { name: 'Documents' }).click();
+			await page.getByLabel('Search titles and text').waitFor();
+			await page.waitForTimeout(1500);
+			app.blocked.delete(id);
+			await page.evaluate(() => window.dispatchEvent(new Event('online')));
+			for (let i = 0; i < 50 && (await stored(app, id))['main.typ'] !== 'ab'; i++)
+				await page.waitForTimeout(100);
+			equal((await stored(app, id))['main.typ'], 'ab');
+		}
+	],
+	[
+		'the server has lost a document: its owner can save the copy as a new one',
+		async (page, app) => {
+			const id = await app.doc({ 'main.typ': 'after the backup' }, named(page, 'Lost'));
+			await open(page, app, id);
+			await page.goto(app.url);
+			app.blocked.set(`/api/doc/${id}`, 404);
+			await page.goto(`${app.url}/d/${id}`);
+			await button(page, 'Save as a new document').click();
+			await page.waitForURL((u) => u.pathname.startsWith('/d/') && !u.pathname.includes(id));
+			await settled(page);
+			equal((await stored(app, idOf(page)))['main.typ'], 'after the backup');
+			app.blocked.delete(`/api/doc/${id}`);
+		}
+	],
+	[
+		'a PDF in a document is shown',
+		async (page, app) => {
+			await open(page, app, await app.doc({ 'main.typ': 'Hi' }));
+			const pdf = await downloaded(page, () => button(page, 'PDF').click());
+			await page
+				.getByLabel('Upload files')
+				.setInputFiles({ name: 'x.pdf', mimeType: 'application/pdf', buffer: pdf.bytes });
+			await file(page, 'x.pdf').click();
+			await page.locator('iframe').waitFor();
+			// what is blocked is reported in the console, which fails the test
+			await page.waitForTimeout(1500);
+			if (process.env.SHOTS)
+				await page.screenshot({ path: `${process.env.SHOTS}/${named(page, 'pdf')}.png` });
+		}
+	],
+	[
+		'a deleted file can be brought back for a while',
+		async (page, app) => {
+			await open(page, app, await app.doc({ 'main.typ': 'a', 'b.typ': 'b' }));
+			await menuOf(page, 'b.typ', 'Delete');
+			await file(page, 'b.typ').waitFor({ state: 'detached' });
+			await page.mouse.move(5, 5);
+			await page.waitForTimeout(6000);
+			await button(page, 'Undo').click();
+			await file(page, 'b.typ').waitFor();
+		}
+	],
+	[
 		'the first page is the picture of the document',
 		async (page, app) => {
 			const title = named(page, 'Pictured');

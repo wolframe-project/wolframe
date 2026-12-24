@@ -1,8 +1,8 @@
 import './setup.ts';
 import { describe, expect, test } from 'bun:test';
 import * as Y from 'yjs';
-import { addText, files } from '../src/lib/project.ts';
-import { db } from '../src/lib/server/db.ts';
+import { addBlob, addText, files } from '../src/lib/project.ts';
+import { db, putBlob } from '../src/lib/server/db.ts';
 import {
 	append,
 	BadUpdate,
@@ -10,6 +10,7 @@ import {
 	find,
 	flushSearch,
 	forget,
+	hasBlob,
 	list,
 	listen,
 	MissingEdits,
@@ -178,5 +179,27 @@ describe('search', () => {
 		);
 		flushSearch();
 		expect(find('ben', 'zeppelin')).toEqual([]);
+	});
+});
+
+describe('after a backup was restored', () => {
+	test('a picture that only the browser still names is served again, but nobody else’s', () => {
+		const id = create('ana', 'x');
+		const other = create('ben', 'y');
+		const lost = putBlob(id, new TextEncoder().encode('uploaded after the backup'));
+		db.run('DELETE FROM doc_blobs WHERE hash = ?', [lost]);
+		const theirs = putBlob(other, new TextEncoder().encode('of ben'));
+		const never = 'a'.repeat(64);
+		const d = open(id);
+		append(
+			id,
+			'ana',
+			edit(d, () => {
+				addBlob(d, 'a.png', lost);
+				addBlob(d, 'b.png', theirs);
+				addBlob(d, 'c.png', never);
+			})
+		);
+		expect([lost, theirs, never].map((h) => hasBlob(id, h))).toEqual([true, false, false]);
 	});
 });

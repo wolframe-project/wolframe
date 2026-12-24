@@ -107,6 +107,8 @@ export class Sync {
 	/** This tab: the server doesn't send its own edits back. */
 	readonly client = crypto.randomUUID();
 	#role: 'owner' | 'write' | 'read' | null = null;
+	/** The role at the last answer, also of an earlier opening. */
+	#remembered: string | null = null;
 	#stored = true;
 	#reached = false;
 
@@ -115,6 +117,8 @@ export class Sync {
 	#pending: Uint8Array[] = [];
 	/** Send all the server lacks, not only `#pending`. */
 	#full = false;
+	/** All of it is missing on the server. */
+	#orphan = false;
 	#serverSv: Uint8Array | undefined;
 	#seq = 0;
 	#edits = 0;
@@ -175,7 +179,7 @@ export class Sync {
 	/** Edits are here that the server doesn't have. */
 	get unsent() {
 		this.#subscribe();
-		return this.#pending.length > 0 || this.#oldMarks.length > 0;
+		return this.#pending.length > 0 || this.#oldMarks.length > 0 || this.#orphan;
 	}
 	/** False: this browser can't keep a copy, unsent edits are gone with the tab. */
 	get stored() {
@@ -191,8 +195,10 @@ export class Sync {
 			// the marks first: every edit they stand for is then in what is loaded
 			this.#oldMarks = await dirtyMarks(name).catch(() => []);
 			if (this.#closed) return;
-			this.#copy = new IndexeddbPersistence(name, this.doc);
-			await this.#copy.whenSynced;
+			const copy = (this.#copy = new IndexeddbPersistence(name, this.doc));
+			this.#guard(copy);
+			await copy.whenSynced;
+			this.#remembered = (await copy.get('role').catch(() => null)) ?? null;
 		} else this.#stored = false;
 		if (this.#closed) return;
 		this.#loadLast(name);
@@ -200,6 +206,23 @@ export class Sync {
 		this.#full = this.doc.store.clients.size > 0;
 		this.#update();
 		this.#kick();
+	}
+	/** The copy can be closed or deleted under us (site data deleted, another tab signs out). Yjs
+	 *  passes on what a listener throws, so the editor would stop taking part without a word. */
+	#guard(copy: IndexeddbPersistence) {
+		const store = copy._storeUpdate;
+		this.doc.off('update', store);
+		copy._storeUpdate = (update, origin) => {
+			try {
+				store(update, origin);
+			} catch {
+				this.#copy = null;
+				this.#stored = false;
+				void copy.destroy().catch(() => {});
+				this.#update();
+			}
+		};
+		this.doc.on('update', copy._storeUpdate);
 	}
 	/** Edits that an earlier page could only keep in `localStorage`. */
 	#loadLast(name: string) {
@@ -317,6 +340,10 @@ export class Sync {
 		if (this.#closed) return;
 		Y.applyUpdate(this.doc, Uint8Array.fromBase64(s.update), this);
 		this.#role = s.role;
+		if (s.role !== this.#remembered) {
+			this.#remembered = s.role;
+			this.#write((c) => c.set('role', s.role));
+		}
 		this.#serverSv = Uint8Array.fromBase64(s.sv);
 		// the server knows less than it did (restored from a backup), or less than we do
 		if (s.seq < this.#seq || this.#ahead()) this.#full = true;
@@ -389,7 +416,7 @@ export class Sync {
 		this.#seq = Math.max(this.#seq, seq ?? 0);
 		this.#pending.splice(0, count);
 		this.#firstPending = Date.now();
-		if (full) this.#full = false;
+		if (full) this.#full = this.#orphan = false;
 		if (!this.#pending.length) this.#unmark();
 	}
 
@@ -416,10 +443,18 @@ export class Sync {
 				if (!(e instanceof Trouble)) console.error(e);
 				this.#trouble = e instanceof Trouble ? e.status : 'offline';
 				this.#again = false;
+				if (this.#trouble === 'refused') this.#orphaned();
 				this.#later(this.#fails++);
 			}
 			this.#update();
 		}
+	}
+	/** Nobody takes a document from its owner: the server has lost it (restored from a backup), and
+	 *  this copy may be the last one. */
+	#orphaned() {
+		if (this.#remembered !== 'owner' || this.#orphan || !this.doc.getMap('files').size) return;
+		this.#orphan = this.#full = true;
+		this.#mark();
 	}
 	#later(fails: number) {
 		if (this.#closed) return;
@@ -434,6 +469,11 @@ export class Sync {
 		this.#kick();
 	};
 
+	/** Resolves when the first try to send everything has ended, well or not. */
+	async tried() {
+		await this.loaded;
+		await this.#working;
+	}
 	/** Sends what is left if that works at once; otherwise the copy is sent at the next opening. */
 	async close() {
 		if (this.#closed) return;
@@ -463,7 +503,7 @@ export class Sync {
 	/** Closes and deletes the copy: its unsent edits were saved elsewhere. */
 	async discard() {
 		this.#pending = [];
-		this.#full = false;
+		this.#full = this.#orphan = false;
 		await this.close();
 		await dropCopy(this.user, this.id);
 	}
@@ -476,3 +516,17 @@ export const openDoc = (user: string, id: string, net: Partial<Net> = {}): Sync 
 		tempo: 1,
 		...net
 	});
+
+/** Sends the edits of documents that aren't open. `left`: that many still have some. */
+export async function sendLeft(user: string, net: Partial<Net> = {}) {
+	let [sent, left] = [0, 0];
+	for (const { id, dirty } of await copies(user)) {
+		if (!dirty) continue;
+		const s = openDoc(user, id, net);
+		await s.tried().catch(console.error);
+		if (s.status === 'saved' && !s.unsent) sent++;
+		else left++;
+		await s.close();
+	}
+	return { sent, left };
+}

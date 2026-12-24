@@ -1,13 +1,22 @@
 // The database, blobs by content hash, and the nightly backup. Opened when this module is loaded
 // (`vite build` loads it too: give it a scratch DATA_DIR).
 import { Database } from 'bun:sqlite';
-import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import {
+	existsSync,
+	mkdirSync,
+	readdirSync,
+	renameSync,
+	rmSync,
+	statSync,
+	writeFileSync
+} from 'node:fs';
 import { dirname, join } from 'node:path';
 
 export const DATA_DIR = process.env.DATA_DIR ?? 'data';
 const BLOBS = join(DATA_DIR, 'blobs');
 const BACKUPS = join(DATA_DIR, 'backups');
 const KEEP = 14;
+const DAY = 86_400_000;
 
 mkdirSync(DATA_DIR, { recursive: true });
 export const db = new Database(join(DATA_DIR, 'wolframe.db'), { create: true });
@@ -86,6 +95,19 @@ export function putBlob(doc: string, bytes: Uint8Array): string {
 	return hash;
 }
 
+/** After a backup was restored: takes back a blob that is still here but in no document any more.
+ *  One that is in another document stays out of reach: knowing a hash isn't enough. */
+export function reclaimBlob(doc: string, hash: string) {
+	if (
+		!existsSync(blobPath(hash)) ||
+		db
+			.query('SELECT 1 FROM doc_blobs WHERE hash = $h UNION SELECT 1 FROM releases WHERE blob = $h')
+			.get({ $h: hash })
+	)
+		return;
+	db.run('INSERT INTO doc_blobs (doc, hash) VALUES (?, ?)', [doc, hash]);
+}
+
 const backups = () =>
 	existsSync(BACKUPS)
 		? readdirSync(BACKUPS)
@@ -107,7 +129,8 @@ export function backup(): string {
 }
 
 /** Deletes blobs that neither the database nor a kept backup refers to, so that every backup can be
- *  restored. Throws, and deletes nothing, if one of them can't be read. */
+ *  restored. New ones stay for longer than the oldest backup: after restoring one, only the browsers
+ *  still know what was uploaded since. Throws, and deletes nothing, if a backup can't be read. */
 export function cleanBlobs() {
 	if (!existsSync(BLOBS)) return;
 	const used = new Set<string>();
@@ -127,5 +150,8 @@ export function cleanBlobs() {
 		}
 	}
 	for (const dir of readdirSync(BLOBS))
-		for (const f of readdirSync(join(BLOBS, dir))) if (!used.has(f)) rmSync(join(BLOBS, dir, f));
+		for (const f of readdirSync(join(BLOBS, dir))) {
+			const file = join(BLOBS, dir, f);
+			if (!used.has(f) && statSync(file).mtimeMs < Date.now() - (KEEP + 1) * DAY) rmSync(file);
+		}
 }

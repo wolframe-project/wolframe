@@ -2,7 +2,7 @@ import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import * as Y from 'yjs';
 import { addText, files } from '../src/lib/project.ts';
-import { copies, dropCopy, openDoc, type Sync } from '../src/lib/sync.ts';
+import { copies, dropCopy, openDoc, sendLeft, type Sync } from '../src/lib/sync.ts';
 
 /** Repeatable randomness. */
 const random = (seed: number) => () => {
@@ -208,11 +208,15 @@ describe('trouble', () => {
 				if (r() < 0.1) server.cut();
 				await Bun.sleep(r() < 0.5 ? 0 : 4);
 			}
+			// typed while nothing is reliable yet, and not deleted again
+			await until(() => clients.every(text));
+			clients.forEach((c, i) => text(c).insert(0, ['ANA', 'BEN'][i]));
 			server.trouble = () => null;
 			for (const c of clients) c.retry();
 			const all = () => [server.text, ...clients.map(text)].map((t) => t.toString());
 			await until(() => clients.every((c) => c.status === 'saved') && new Set(all()).size === 1);
-			expect(server.text.length).toBeGreaterThan(5);
+			expect(server.text.toString()).toContain('ANA');
+			expect(server.text.toString()).toContain('BEN');
 		}
 	}, 30_000);
 	test('offline: says so, keeps the edits, and sends them later, deletions too', async () => {
@@ -356,8 +360,40 @@ describe('trouble', () => {
 			await s.close();
 			expect(await copies('ana')).toContainEqual({ id, dirty: true });
 		});
+	test('gone from the server (restored from a backup): the owner keeps the copy, as unsent', async () => {
+		const server = new Fake();
+		const id = fresh();
+		const s = await open(server, id);
+		await saved(s);
+		await s.close();
+		server.trouble = () => 404;
+		const again = await open(server, id);
+		await until(() => again.status === 'refused');
+		expect(again.unsent).toBe(true);
+		expect(text(again).toString()).toBe('start');
+		await again.close();
+		expect(await copies('ana')).toContainEqual({ id, dirty: true });
+		// it was a mistake: all is well again
+		server.trouble = () => null;
+		const back = await open(server, id);
+		await saved(back);
+		await back.close();
+		expect(await copies('ana')).toContainEqual({ id, dirty: false });
+	});
+	test('the copy is deleted under an open tab: typing goes on and is sent', async () => {
+		const server = new Fake();
+		const id = fresh();
+		const s = await open(server, id);
+		await saved(s);
+		await dropCopy('ana', id);
+		for (const c of ' on') text(s).insert(text(s).length, c); // must not throw
+		await saved(s);
+		expect(server.text.toString()).toBe('start on');
+		expect(s.stored).toBe(false);
+	});
 	test('a refused copy with nothing unsent is deleted', async () => {
 		const server = new Fake();
+		server.role = 'write';
 		const id = fresh();
 		const s = await open(server, id);
 		await saved(s);
@@ -398,6 +434,38 @@ describe('trouble', () => {
 });
 
 describe('copies in the browser', () => {
+	test('what was left unsent is sent without opening the document', async () => {
+		const [one, two] = [new Fake(), new Fake()];
+		const [a, b] = [fresh(), fresh()];
+		for (const [server, id] of [
+			[one, a],
+			[two, b]
+		] as const) {
+			const s = await open(server, id, 'left');
+			await saved(s);
+			server.trouble = () => 'lost';
+			text(s).insert(0, 'mine ');
+			await s.close();
+		}
+		const net = {
+			fetch: (u: string, i?: RequestInit) => (u.includes(a) ? one : two).fetch(u, i),
+			EventSource: class {
+				constructor(u: string) {
+					return new (u.includes(a) ? one : two).Events(u);
+				}
+			} as unknown as typeof EventSource,
+			tempo: 0.01
+		};
+		one.trouble = () => null;
+		expect(await sendLeft('left', net)).toEqual({ sent: 1, left: 1 });
+		expect(one.text.toString()).toBe('mine start');
+		expect(two.text.toString()).toBe('start');
+		two.trouble = () => null;
+		expect(await sendLeft('left', net)).toEqual({ sent: 1, left: 0 });
+		expect(two.text.toString()).toBe('mine start');
+		expect(one.streams.size + two.streams.size).toBe(0);
+		expect(await sendLeft('left', net)).toEqual({ sent: 0, left: 0 });
+	});
 	test('another user on the same browser gets nothing of it', async () => {
 		const server = new Fake();
 		const id = fresh();

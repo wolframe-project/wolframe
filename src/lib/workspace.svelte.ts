@@ -8,6 +8,7 @@ import type { Place } from './core/types.ts';
 import { files, guessMain, type FileEntry } from './project.ts';
 import type { DocInfo } from './server/docs.ts';
 import { firstPage } from './picture.ts';
+import { holdOpen } from './signout.ts';
 import { openDoc, type Sync } from './sync.ts';
 import { zip } from './zip.ts';
 
@@ -41,11 +42,13 @@ export class Workspace {
 	readonly uploads = new Map<string, Uint8Array>();
 	#undo = new Map<string, Y.UndoManager>();
 	#closed = false;
+	#release: () => void;
 	/** The first page as it is in the picture on the server; undefined = not looked at yet. */
 	#pictured: string | undefined;
 
 	constructor(user: string, id: string) {
 		this.sync = openDoc(user, id);
+		this.#release = holdOpen(user);
 		this.#map.observeDeep(this.#onChange);
 		void this.refresh();
 	}
@@ -159,6 +162,7 @@ export class Workspace {
 		this.compiler?.close();
 		for (const u of this.#undo.values()) u.destroy();
 		await this.sync.close();
+		this.#release();
 		window.dispatchEvent(new Event(LIBRARY));
 	}
 }

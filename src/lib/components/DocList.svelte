@@ -21,6 +21,7 @@
 	import { prefs, remember } from '#lib/prefs.svelte.ts';
 	import type { Hit } from '#lib/server/docs.ts';
 	import type { Folder as FolderInfo } from '#lib/server/folders.ts';
+	import { sendLeft } from '#lib/sync.ts';
 	import { goneOn, when } from '#lib/when.ts';
 	import AccountMenu from './AccountMenu.svelte';
 	import MoreMenu from './app/MoreMenu.svelte';
@@ -34,9 +35,29 @@
 	const lib = new Library();
 	$effect(() => {
 		void lib.load();
-		window.addEventListener(LIBRARY, lib.load);
-		return () => window.removeEventListener(LIBRARY, lib.load);
+		void send();
+		const on = { [LIBRARY]: () => (void lib.load(), void send()), online: send, focus: send };
+		for (const [e, fn] of Object.entries(on)) window.addEventListener(e, fn);
+		return () => {
+			clearTimeout(again);
+			gone = true;
+			for (const [e, fn] of Object.entries(on)) window.removeEventListener(e, fn);
+		};
 	});
+	/** What was typed offline goes out from here too, not only from the document. */
+	let sending = false;
+	let gone = false;
+	let again: ReturnType<typeof setTimeout>;
+	async function send() {
+		if (sending) return;
+		sending = true;
+		clearTimeout(again);
+		const { sent, left } = await sendLeft(page.data.user.name).catch(() => ({ sent: 0, left: 0 }));
+		sending = false;
+		if (gone) return;
+		if (sent) void lib.load();
+		if (left) again = setTimeout(send, 30_000);
+	}
 
 	const inTrash = $derived(page.url.searchParams.has('trash'));
 	const path = $derived(lib.pathTo(page.url.searchParams.get('folder')));

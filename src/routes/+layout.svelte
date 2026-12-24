@@ -3,9 +3,14 @@
 	import { ModeWatcher } from 'mode-watcher';
 	import ChoiceDialog from '#lib/components/app/ChoiceDialog.svelte';
 	import { Toaster } from '#lib/components/ui/sonner/index.ts';
+	import { onSignOut } from '#lib/signout.ts';
 	import type { LayoutProps } from './$types';
 
-	let { children }: LayoutProps = $props();
+	let { data, children }: LayoutProps = $props();
+	$effect(() => {
+		const { user, logout } = data;
+		return onSignOut(user.name, () => logout && (location.href = logout));
+	});
 </script>
 
 <svelte:head><title>Wolframe</title></svelte:head>

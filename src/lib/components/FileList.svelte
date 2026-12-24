@@ -130,6 +130,7 @@
 			gone.map((f) => f.id)
 		);
 		toast(`“${r.name}” is deleted`, {
+			duration: 30_000, // the only way back
 			action: { label: 'Undo', onClick: () => ((empty = before), back()) }
 		});
 	}

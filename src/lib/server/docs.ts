@@ -4,7 +4,7 @@ import * as Y from 'yjs';
 import { addBlob, addText, files, guessMain } from '#lib/project.ts';
 import { asText, type Packed } from '#lib/zip.ts';
 import type { Role } from './access.ts';
-import { blobPath, db, now, putBlob } from './db.ts';
+import { blobPath, db, now, putBlob, reclaimBlob } from './db.ts';
 
 const IDLE = 5 * 60_000;
 const SEARCH_DELAY = 2000;
@@ -145,6 +145,7 @@ export function append(
 			db.run('UPDATE documents SET edited = ? WHERE id = ?', [now(), id]);
 		})();
 		l.seq = seq;
+		for (const f of files(l.doc)) if (f.blob) reclaimBlob(id, f.blob);
 		searchLater(id);
 		for (const fn of listeners.get(id) ?? []) fn({ seq, data, client });
 		return seq;
