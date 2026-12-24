@@ -29,6 +29,8 @@ pub use packages::Fetch;
 
 /// See `set_cache_age`.
 const CACHE_AGE: usize = 2;
+/// Compiles in a row without any change to the pages that count as one for the cache.
+const QUIET: usize = 20;
 
 pub struct Core {
     library: LazyHash<Library>,
@@ -39,9 +41,13 @@ pub struct Core {
     packages: Packages,
     /// The last one that compiled: an error in the text leaves it in place.
     doc: Option<PagedDocument>,
+    /// Its pages.
+    pages: Vec<PageInfo>,
     /// Milliseconds since 1970, and the minutes local time is ahead of UTC.
     now: Option<(i64, i32)>,
     cache_age: usize,
+    /// Compiles since a page last changed.
+    quiet: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -95,8 +101,10 @@ impl Core {
             main: file_id("/main.typ").expect("a valid path"),
             packages: Packages::new(fetch),
             doc: None,
+            pages: vec![],
             now: None,
             cache_age: CACHE_AGE,
+            quiet: 0,
         }
     }
 
@@ -157,11 +165,21 @@ impl Core {
         let diagnostics =
             errors.iter().chain(&result.warnings).map(|d| self.diagnostic(d)).collect();
         let ok = doc.is_some();
+        let mut same = true;
         if ok {
             self.doc = doc;
+            let pages = self.pages();
+            same = pages.iter().map(|p| &p.hash).eq(self.pages.iter().map(|p| &p.hash));
+            self.pages = pages;
         }
-        comemo::evict(self.cache_age);
-        Compiled { ok, pages: self.pages(), diagnostics }
+        // A compile that fails, or finds every page as it was, never asks for the layout of the
+        // parts. Counted as a use, it would throw them out, and the next letter would lay out
+        // everything again.
+        self.quiet = if same { self.quiet + 1 } else { 0 };
+        if self.quiet.is_multiple_of(QUIET) {
+            comemo::evict(self.cache_age);
+        }
+        Compiled { ok, pages: self.pages.clone(), diagnostics }
     }
 
     fn pages(&self) -> Vec<PageInfo> {

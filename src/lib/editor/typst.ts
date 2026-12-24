@@ -1,0 +1,208 @@
+// What the compiler knows, in the editor: colours, completion, hints, problems, definitions.
+import {
+	autocompletion,
+	snippetCompletion,
+	type Completion,
+	type CompletionContext,
+	type CompletionResult
+} from '@codemirror/autocomplete';
+import { foldService } from '@codemirror/language';
+import {
+	EditorState,
+	StateEffect,
+	StateField,
+	type Extension,
+	type Range
+} from '@codemirror/state';
+import {
+	Decoration,
+	EditorView,
+	hoverTooltip,
+	ViewPlugin,
+	type DecorationSet,
+	type ViewUpdate
+} from '@codemirror/view';
+import type { Compiler } from '../core/client.svelte.ts';
+import type { Diagnostic } from '../core/types.ts';
+
+/** Marks set from outside, which move along with the text until the next ones come. */
+function marks() {
+	const set = StateEffect.define<DecorationSet>();
+	const field = StateField.define<DecorationSet>({
+		create: () => Decoration.none,
+		update(now, tr) {
+			now = now.map(tr.changes);
+			for (const e of tr.effects) if (e.is(set)) now = e.value;
+			return now;
+		},
+		provide: (f) => EditorView.decorations.from(f)
+	});
+	return { set, field };
+}
+const colours = marks();
+const problems = marks();
+
+/** Marks of these ranges; those outside the text are cut off. */
+function ranges(length: number, all: { from: number; to: number; class: string }[]) {
+	const out: Range<Decoration>[] = [];
+	for (const { from, to, class: name } of all)
+		if (from < Math.min(to, length))
+			// what is typed at the end gets the same colour until the answer comes
+			out.push(
+				Decoration.mark({ class: name, inclusiveEnd: true }).range(from, Math.min(to, length))
+			);
+	return Decoration.set(out, true);
+}
+
+const colouring = (compiler: Compiler, path: string) =>
+	ViewPlugin.fromClass(
+		class {
+			timer: ReturnType<typeof setTimeout> | undefined;
+			asked = 0;
+			constructor(readonly view: EditorView) {
+				void this.ask();
+			}
+			update(u: ViewUpdate) {
+				if (u.docChanged || u.viewportChanged) void this.ask();
+			}
+			async ask() {
+				clearTimeout(this.timer);
+				const n = ++this.asked;
+				const { from, to } = this.view.viewport;
+				const all = await compiler.highlight(path, from, to);
+				if (n !== this.asked) return;
+				// another file changed meanwhile, or a new worker is starting
+				if (!all) this.timer = setTimeout(() => this.ask(), compiler.failure ? 3000 : 100);
+				else
+					this.view.dispatch({
+						effects: colours.set.of(ranges(this.view.state.doc.length, all))
+					});
+			}
+			destroy() {
+				this.asked = -1;
+				clearTimeout(this.timer);
+			}
+		}
+	);
+
+export function showProblems(view: EditorView, path: string, all: Diagnostic[]) {
+	const here = all.filter((p) => p.path === path);
+	const marks = here.map(({ from, to, severity }) => ({
+		from,
+		to: Math.max(to, from + 1),
+		class: `cm-problem cm-problem-${severity}`
+	}));
+	view.dispatch({ effects: problems.set.of(ranges(view.state.doc.length, marks)) });
+}
+
+// ---- completion ----
+
+type Package = { name: string; version: string; description: string };
+let packages: Promise<Package[]> | null = null;
+const allPackages = () =>
+	(packages ??= fetch('/api/packages')
+		.then((r): Promise<Package[]> => (r.ok ? r.json() : Promise.reject()))
+		.catch(() => {
+			packages = null; // asked again next time
+			return [];
+		}));
+
+const TYPES: Record<string, string> = { func: 'function', constant: 'constant', param: 'property' };
+
+const complete =
+	(compiler: Compiler, path: string) =>
+	async (cx: CompletionContext): Promise<CompletionResult | null> => {
+		const pkg = cx.matchBefore(/"@preview\/?[\w-]*/) ?? cx.matchBefore(/"@[a-z]*/);
+		if (pkg)
+			return {
+				from: pkg.from + 1,
+				validFor: /^@[\w/-]*$/,
+				options: (await allPackages()).map((p) => ({
+					label: `@preview/${p.name}:${p.version}`,
+					detail: p.description,
+					type: 'namespace'
+				}))
+			};
+		const r = await compiler.complete(path, cx.pos, cx.explicit);
+		if (!r) return null;
+		const [from, all] = r;
+		return {
+			from,
+			validFor: /^[\p{L}\p{N}_-]*$/u,
+			options: all.map((c): Completion => {
+				const option = { label: c.label, detail: c.detail ?? undefined, type: TYPES[c.kind] };
+				if (c.apply === null) return option;
+				return c.apply.includes('${')
+					? snippetCompletion(c.apply, option)
+					: { ...option, apply: c.apply };
+			})
+		};
+	};
+
+// ---- all together ----
+
+/** Headings fold up to the next one of their level, brackets up to the line that closes them. */
+const folding = foldService.of((state, from, end) => {
+	const line = state.doc.lineAt(from);
+	const depth = /^=+(?= )/.exec(line.text)?.[0].length;
+	const indent = /^\s*/.exec(line.text)![0].length;
+	if (!depth && !/[([{]\s*$/.test(line.text)) return null;
+	let last = line.number;
+	for (let n = line.number + 1; n <= state.doc.lines; n++) {
+		const { text } = state.doc.line(n);
+		if (depth) {
+			const next = /^=+(?= )/.exec(text)?.[0].length;
+			if (next && next <= depth) break;
+			if (text.trim()) last = n;
+		} else if (text.trim() && /^\s*/.exec(text)![0].length <= indent) {
+			last = n - 1;
+			break;
+		}
+	}
+	return last > line.number ? { from: end, to: state.doc.line(last).to } : null;
+});
+
+/** For a `.typ` file; `goto` opens a place in a file. */
+export const typst = (
+	compiler: Compiler,
+	path: string,
+	goto: (path: string, at: number) => void
+): Extension => [
+	colours.field,
+	problems.field,
+	colouring(compiler, path),
+	folding,
+	EditorState.languageData.of(() => [
+		{
+			commentTokens: { line: '//', block: { open: '/*', close: '*/' } },
+			closeBrackets: { brackets: ['(', '[', '{', '"', '$'] }
+		}
+	]),
+	autocompletion({ override: [complete(compiler, path)], icons: false, maxRenderedOptions: 60 }),
+	hoverTooltip(async (_, pos) => {
+		const tip = await compiler.hover(path, pos);
+		if (!tip) return null;
+		return {
+			pos,
+			above: true,
+			create() {
+				const dom = document.createElement('div');
+				dom.className = tip.code ? 'cm-tip cm-tip-code' : 'cm-tip';
+				dom.textContent = tip.text;
+				return { dom };
+			}
+		};
+	}),
+	EditorView.domEventHandlers({
+		mousedown(e, view) {
+			if (!(e.metaKey || e.ctrlKey) || e.button !== 0) return false;
+			const pos = view.posAtCoords(e);
+			if (pos === null) return false;
+			e.preventDefault();
+			void compiler.definition(path, pos).then((d) => {
+				if (d?.path.startsWith('/')) goto(d.path, d.from);
+			});
+			return true;
+		}
+	})
+];

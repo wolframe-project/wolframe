@@ -91,6 +91,11 @@ try {
 			await run(100, 'type');
 			console.log(`memory: ${i * 100} edits ${await mb()} MB`);
 		}
+		// code that stays wrong: no page changes, so the cache is hardly ever cleared
+		for (let i = 0; i < 300; i++) {
+			await page.evaluate((m) => (window as any).call('edit', m), { path, from: at + i, to: at + i, text: i ? 'x' : '#', visible: 0 });
+			if (i % 100 === 99) console.log(`memory: ${i + 1} edits with an error ${await mb()} MB`);
+		}
 	} else {
 		await run(5, 'type');
 		show('typing', await run(Number(process.env.N ?? 200), 'type'));

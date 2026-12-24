@@ -1,0 +1,119 @@
+// The built app behind a proxy that signs everybody in, as Authelia does, for the browser tests.
+import '../setup.ts';
+import { mkdirSync, symlinkSync } from 'node:fs';
+import { join } from 'node:path';
+import { chromium, firefox, type Browser, type Page } from 'playwright-core';
+import { start } from '../server.ts';
+import { scratch } from '../setup.ts';
+
+const kept = join(import.meta.dir, '../../bench/.cache/server');
+
+export async function app() {
+	const dir = scratch();
+	// fonts and packages are downloaded once for all runs
+	for (const d of ['fonts', 'packages']) {
+		mkdirSync(join(kept, d), { recursive: true });
+		symlinkSync(join(kept, d), join(dir, d));
+	}
+	const server = await start({}, dir);
+	const as = server.as('markus');
+	const state = {
+		/** Answers instead of the server if it returns something. */
+		trouble: (() => null) as (req: Request) => Response | null
+	};
+	const proxy = Bun.serve({
+		port: 0,
+		hostname: '127.0.0.1',
+		idleTimeout: 0,
+		async fetch(req) {
+			const bad = state.trouble(req);
+			if (bad) return bad;
+			const u = new URL(req.url);
+			const r = await as(u.pathname + u.search, {
+				method: req.method,
+				headers: Object.fromEntries([...req.headers].filter(([k]) => k !== 'host')),
+				body: req.body ? await req.arrayBuffer() : undefined,
+				signal: req.signal
+			});
+			const headers = new Headers(r.headers);
+			headers.delete('content-encoding'); // fetch has unpacked it
+			headers.delete('content-length');
+			return new Response(r.body, { status: r.status, headers });
+		}
+	});
+	return {
+		url: proxy.url.href.replace(/\/$/, ''),
+		state,
+		server,
+		as,
+		/** A new document with these files; its id. */
+		async doc(files: Record<string, string>, title = 'Test') {
+			const { zip } = await import('../../src/lib/zip.ts');
+			const bytes = zip(
+				Object.entries(files).map(([path, s]) => ({ path, bytes: new TextEncoder().encode(s) }))
+			);
+			const r = await as(`/api/import?title=${encodeURIComponent(title)}`, {
+				method: 'POST',
+				body: bytes as Uint8Array<ArrayBuffer>,
+				headers: { 'content-type': 'application/octet-stream' }
+			});
+			return ((await r.json()) as { id: string }).id;
+		},
+		async stop() {
+			await proxy.stop(true);
+			await server.stop();
+		}
+	};
+}
+export type App = Awaited<ReturnType<typeof app>>;
+export type Test = [name: string, run: (page: Page, app: App, browser: Browser) => Promise<void>];
+
+/** Runs the tests in both browsers at once, or in the ones named on the command line. */
+export async function run(tests: Test[], only = process.env.ONLY) {
+	const a = await app();
+	const wanted = process.argv.slice(2);
+	const kinds = [firefox, chromium].filter((k) => !wanted.length || wanted.includes(k.name()));
+	let bad = 0;
+	await Promise.all(
+		kinds.map(async (kind) => {
+			const browser = await kind.launch();
+			const left = tests.filter(([name]) => !only || name.includes(only));
+			const one = async ([name, test]: Test) => {
+				const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+				const page = await context.newPage();
+				const errors: string[] = [];
+				page.on('pageerror', (e) => errors.push(e.message));
+				// this is where a browser reports what the content security policy blocked
+				page.on('console', (m) => {
+					if (/content.security.policy/i.test(m.text())) errors.push(m.text());
+				});
+				page.setDefaultTimeout(15_000);
+				let timer: ReturnType<typeof setTimeout>;
+				const late = new Promise<never>((_, no) => {
+					timer = setTimeout(() => no(new Error('took over 45 s')), 45_000);
+				});
+				try {
+					await Promise.race([test(page, a, browser), late]);
+					if (errors.length) throw new Error('errors in the page');
+					console.log(`ok    ${kind.name()}: ${name}`);
+				} catch (e) {
+					bad++;
+					await page.screenshot({ path: join(scratch(), 'failed.png') }).catch(() => {});
+					console.log(
+						`FAIL  ${kind.name()}: ${name}\n${(e as Error).message.slice(0, 600)}\n${errors.join('\n')}`
+					);
+				}
+				clearTimeout(timer!);
+				await context.close();
+			};
+			// three at a time: each has a compiler of its own
+			const lane = async () => {
+				for (let t = left.shift(); t; t = left.shift()) await one(t);
+			};
+			await Promise.all([lane(), lane(), lane()]);
+			await browser.close();
+		})
+	);
+	await a.stop();
+	process.exit(bad ? 1 : 0);
+}

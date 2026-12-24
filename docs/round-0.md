@@ -44,3 +44,22 @@ Markus writes in **Firefox first, then Chrome**; Safari and the iPad aren't a go
 - A new slide is over 200 ms only the first time (about 400 ms, all of it compiling, in the worker).
 - The patched page was identical to one drawn afresh after each of 60 edits (text, formulas, headings, markup), in Firefox (thesis and deck) and Chromium (thesis).
 - First compile of the thesis: about 550 ms. WASM memory: 123 MB at the start, 198 MB from 100 to 1,000 edits.
+
+## The real editor (round 1, 2026-12-24)
+
+Measured with `bun bench/editor.ts [firefox|chromium] [thesis|slides] [end]` in the built app: from a letter typed in CodeMirror, through Yjs and the worker, until the page is painted. Same machine and documents, headless. Median / 95th percentile / slowest, in ms.
+
+| | Firefox | Chromium |
+|---|---|---|
+| Thesis, typing inside a paragraph (n=100) | 76 / 82 / 114 | 72 / 77 / 88 |
+| Thesis, at the end of a paragraph, with `#strong[…]` (n=80) | 73 / 110 / 133 | 73 / 98 / 180 |
+| Touying deck, typing (n=100) | 60 / 63 / 375 | 58 / 60 / 311 |
+| Touying deck, at the end of a paragraph (n=80) | 60 / 378 / 408 | not measured with the final code |
+| Longest block of the main thread, thesis | 54 | 36 |
+
+**The thesis meets the goal in both browsers.** Two things had to be fixed for it:
+
+- **Text that changes no page emptied Typst's cache**: a space at the end of a paragraph, or code that is wrong until it is finished. The next letter then laid out nearly everything again (up to 498 ms). Such compiles now hardly count for the cache; memory stayed at 198 MB over 300 edits with an error.
+- **A closing bracket typed over** went to the core as a deletion and an insertion, and Typst read the whole file anew in between (about 370 ms). It is one edit now.
+
+**Known limit, the deck**: about one letter in ten at the end of a paragraph takes 300–400 ms, mostly the first one after a space. Typst runs out of numbers for the parts of the text there and numbers most of the file again, so 42 of 76 pages are laid out anew. This is inside Typst; the main thread isn't blocked by it (6 ms), so typing itself doesn't stutter.

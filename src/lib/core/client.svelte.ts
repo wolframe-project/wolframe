@@ -26,6 +26,7 @@ type Known = { path: string; text?: Y.Text; blob?: string };
 export class Compiler {
 	/** Of the last text that compiled. */
 	pages = $state.raw<PageInfo[]>([]);
+	/** Of the last text that was compiled without having changed meanwhile. */
 	problems = $state.raw<Diagnostic[]>([]);
 	/** The pages don't show the last edits yet. */
 	busy = $state(true);
@@ -141,15 +142,23 @@ export class Compiler {
 		this.#changed();
 	};
 	#edits(file: Known, e: Y.YEvent<Y.AbstractType<unknown>>) {
-		let pos = 0;
+		// What is deleted and inserted at the same place goes over as one edit. With a closing bracket
+		// gone for a moment, Typst reads the whole file anew, and lays out all of it again.
+		let [pos, gone, text] = [0, 0, ''];
+		const flush = () => {
+			if (gone || text) this.#edit(file, pos, pos + gone, text);
+			pos += text.length;
+			[gone, text] = [0, ''];
+		};
 		for (const d of e.delta as { retain?: number; insert?: unknown; delete?: number }[]) {
-			if (d.retain) pos += d.retain;
-			else if (d.delete) this.#edit(file, pos, pos + d.delete, '');
-			else if (typeof d.insert === 'string') {
-				this.#edit(file, pos, pos, d.insert);
-				pos += d.insert.length;
-			} else return this.#whole(file);
+			if (d.retain) {
+				flush();
+				pos += d.retain;
+			} else if (d.delete) gone += d.delete;
+			else if (typeof d.insert === 'string') text += d.insert;
+			else return this.#whole(file);
 		}
+		flush();
 	}
 	#edit(file: Known, from: number, to: number, text: string) {
 		this.#post('edit', ['/' + file.path, from, to, text], (r) => {
@@ -244,6 +253,11 @@ export class Compiler {
 		// the first one waits for the pictures, or they would all be reported as missing
 		if (this.#loading.size && !this.#compiled) return;
 		this.#compiling = true;
+		const worker = this.#worker;
+		// after the questions that the same edit leads to (colours): they need no compile
+		queueMicrotask(() => worker === this.#worker && this.#compileNow());
+	}
+	#compileNow() {
 		const version = this.#version;
 		this.#post('compile', [], (r) => {
 			this.#compiling = false;
@@ -252,7 +266,8 @@ export class Compiler {
 			if (r.error === undefined) {
 				const { ok, pages, diagnostics } = r.value as Compiled;
 				if (ok) this.pages = pages;
-				this.problems = diagnostics;
+				// (their places are those of an older text otherwise)
+				if (version === this.#version) this.problems = diagnostics;
 			}
 			if (version !== this.#version) return this.#compile();
 			if (this.#loading.size) return;

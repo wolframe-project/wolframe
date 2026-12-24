@@ -1,7 +1,7 @@
 // The compiler in real browsers: `bun tests/browser/core.ts [firefox|chromium]`, both without.
 import '../setup.ts';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
-import { equal, ok } from 'node:assert/strict';
+import { deepEqual, equal, ok } from 'node:assert/strict';
 import { join } from 'node:path';
 import { chromium, firefox, type Page } from 'playwright-core';
 import { build } from 'vite';
@@ -102,6 +102,20 @@ const tests: [string, (page: Page) => Promise<void>][] = [
 				}, f);
 				equal(core, ours, f);
 			}
+		}
+	],
+	[
+		'a closing bracket typed over (deleted and put back in one step) changes no page',
+		async (page) => {
+			const text = '#strong[a]\n\n' + 'Some *more* text (here).\n\n#pagebreak()\n'.repeat(5);
+			await page.evaluate((s) => t.open({ 'main.typ': s }), text);
+			const before = await page.evaluate(() => t.now());
+			const after = await page.evaluate(() => {
+				const x = t.text('main.typ');
+				t.doc.transact(() => (x.delete(9, 1), x.insert(9, ']')));
+				return t.now();
+			});
+			deepEqual(after.hashes, before.hashes);
 		}
 	],
 	[

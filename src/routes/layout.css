@@ -26,6 +26,8 @@
 	--input: #d4d4d4;
 	--ring: #a3a3a3;
 	--panel: #fafafa;
+	--ground: #efefef; /* behind the pages */
+	--code-l: 0.5;
 	--line2: #d4d4d4;
 	--panel-shadow: 0 14px 44px rgb(0 0 0 / 0.2), 0 2px 6px rgb(0 0 0 / 0.08);
 	--lift-shadow: 0 10px 28px rgb(0 0 0 / 0.2);
@@ -52,6 +54,8 @@
 	--input: #3d3d3d;
 	--ring: #636363;
 	--panel: #161616;
+	--ground: #0b0b0b;
+	--code-l: 0.8;
 	--line2: #3d3d3d;
 	--panel-shadow: 0 14px 44px rgb(0 0 0 / 0.75), 0 2px 6px rgb(0 0 0 / 0.5);
 	--lift-shadow: 0 10px 28px rgb(0 0 0 / 0.7);

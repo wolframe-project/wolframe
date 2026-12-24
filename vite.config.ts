@@ -12,7 +12,8 @@ export default defineConfig({
 					filename.split(/[/\\]/).includes('node_modules') ? undefined : true
 			},
 			adapter: adapter({
-				precompress: true,
+				// takes half a minute; the tests go without
+				precompress: !process.env.NO_PRECOMPRESS,
 				// event streams are quiet for 30 s at a time; a ZIP may be large
 				serverOptions: { idleTimeout: 255, maxRequestBodySize: 128 * 2 ** 20 }
 			}),

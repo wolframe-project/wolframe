@@ -12,11 +12,16 @@ const build = () =>
 		const at = existsSync(`${root}/build/index.js`)
 			? statSync(`${root}/build/index.js`).mtimeMs
 			: 0;
-		const files = [...new Glob('{src,static}/**/*').scanSync(root), 'vite.config.ts', 'bun.lock'];
+		const files = [
+			...new Glob('{src,static}/**/*').scanSync(root),
+			'vite.config.ts',
+			'bun.lock',
+			'core/pkg/wolframe_core_bg.wasm'
+		];
 		if (files.every((f) => statSync(`${root}/${f}`).mtimeMs < at)) return;
 		const p = Bun.spawn(['bun', 'run', 'build'], {
 			cwd: root,
-			env: { ...process.env, DATA_DIR: scratch() },
+			env: { ...process.env, DATA_DIR: scratch(), NO_PRECOMPRESS: '1' },
 			stdout: 'pipe',
 			stderr: 'pipe'
 		});
