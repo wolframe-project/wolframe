@@ -103,7 +103,7 @@ Pictures, fonts and PDFs are blobs by content hash in `DATA_DIR/blobs`. The nigh
 - In production the server **refuses to start without `PROXY_SECRET`**.
 - One function, `access(user, doc) → 'owner' | 'write' | 'read' | null`, is called by every document route: files, updates, events, blobs, packages. `null` answers 404, so nobody learns what exists.
 - An open event stream is closed as soon as its user is removed from the document. Wolframe isn't told when an Authelia account is disabled, so a stream also ends after 5 minutes and reconnects, which passes Authelia again.
-- One exception to all this: `GET /api/list` and `GET /api/search` (for Commonplace) check only their own token, and only read.
+- One exception to all this: `GET /api/list`, `GET /api/search` and `GET /api/picture` (for Commonplace) check only their own token, and only read.
 - **Before the first co-writer gets an account**: restrict the Authelia rules of Commonplace, and of every other service behind the same Authelia, to Markus. Commonplace's README describes a rule without a user, which lets every account in.
 - **Admin** (`ADMIN_USER`, an Authelia name; unset = nobody): a page listing every document's title, owner and last edit, each with "Download archive" (ZIP of the current files, without history). It is a route of its own that checks for the admin; `access()` doesn't know the admin, so no other route opens up. If an owner leaves, the ZIP is imported as a new document. Each download is written to the server's log.
 - Only the owner shares, deletes and releases. Sharing means typing an Authelia name; names seen before are suggested.
@@ -148,7 +148,7 @@ Document list, file list (new, rename, move, upload, drop), editor, preview, err
 
 **2. Commonplace connection.**
 - Wolframe: `GET /api/list?user=` with its own bearer token, read-only, returning id, title, address and last edit. Commonplace calls it over the Docker network, past Authelia.
-- Wolframe: `GET /api/search?user=&q=`, same token: hits in title and text among the documents that user can open, as id, title, address and an escaped snippet.
+- Wolframe: `GET /api/search?user=&q=`, same token: hits in title and text among the documents that user can open, as id, title, path and a snippet in plain text, which Commonplace escapes.
 - Commonplace's search asks it live through the module's server `search` hook, so no text is copied. That hook (`ServerModule.search`) is synchronous today and has to allow a promise. If Wolframe doesn't answer within about 300 ms, titles from `typst_docs` are still found.
 - Commonplace: module `typst` in `src/modules/registry.ts`, with
   - page `src/routes/(app)/typst`: documents by project, opened in Wolframe
