@@ -7,6 +7,7 @@ import { start, type Server } from './server.ts';
 const TOKEN = 'x'.repeat(32);
 let s: Server;
 const id: Record<string, string> = {};
+const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0]);
 
 const bearer = (token: string) => ({ headers: { authorization: `Bearer ${token}` } });
 const ask = (path: string, token = TOKEN) => fetch(s.url + path, bearer(token));
@@ -27,11 +28,20 @@ beforeAll(async () => {
 	s = await start({ API_TOKEN: TOKEN });
 	id.thesis = await make('ana', 'Thesis', 'All <b>marmots</b> sleep.');
 	id.trash = await make('ana', 'Old marmots', 'marmots');
-	await s.as('ana')(`/api/doc/${id.trash}`, { method: 'DELETE' });
 	id.read = await make('ben', 'Read this', 'shared marmots');
 	id.write = await make('ben', 'Write here');
 	id.secret = await make('ben', 'Secret marmots', 'marmots');
 	await s.as('new')('/api/doc');
+	for (const [user, doc] of [
+		['ana', id.thesis],
+		['ana', id.trash],
+		['ben', id.read],
+		['ben', id.secret]
+	])
+		expect((await s.as(user)(`/api/doc/${doc}/picture`, { method: 'PUT', body: PNG })).status).toBe(
+			200
+		);
+	await s.as('ana')(`/api/doc/${id.trash}`, { method: 'DELETE' });
 	const d = new Database(join(s.dir, 'wolframe.db'));
 	d.run('PRAGMA busy_timeout = 2000');
 	for (const role of ['read', 'write'])
@@ -42,7 +52,12 @@ beforeAll(async () => {
 afterAll(() => s.stop());
 
 describe('the token', () => {
-	const paths = ['/api/list?user=ana', '/api/search?user=ana&q=marmots', '/api/%6cist?user=ana'];
+	const paths = [
+		'/api/list?user=ana',
+		'/api/search?user=ana&q=marmots',
+		'/api/picture?user=ana&id=x',
+		'/api/%6cist?user=ana'
+	];
 	test('missing or wrong: 401, also for somebody signed in', async () => {
 		for (const p of paths) {
 			expect((await fetch(s.url + p)).status).toBe(401);
@@ -85,8 +100,10 @@ describe('GET /api/list', () => {
 			id: id.thesis,
 			title: 'Thesis',
 			path: `/d/${id.thesis}`,
-			edited: expect.stringMatching(/^\d{4}-.*Z$/)
+			edited: expect.stringMatching(/^\d{4}-.*Z$/),
+			picture: expect.stringMatching(/^\d{4}-.*Z$/)
 		});
+		expect(docs[0].picture).toBeNull();
 	});
 	test('nobody named: 400; somebody never seen: 404; without documents: an empty list', async () => {
 		for (const p of ['/api/list?', '/api/search?q=x&']) {
@@ -113,7 +130,22 @@ describe('GET /api/search', () => {
 			title: 'Thesis',
 			path: `/d/${id.thesis}`,
 			edited: expect.any(String),
+			picture: expect.any(String),
 			snippet: 'All <b>marmots</b> \u0001sleep\u0002.'
 		});
 	});
+});
+
+test('GET /api/picture: only of what the list shows', async () => {
+	const pic = (doc: string, user = 'ana') => ask(`/api/picture?user=${user}&id=${doc}`);
+	for (const doc of [id.thesis, id.read]) {
+		const r = await pic(doc);
+		expect([r.status, r.headers.get('content-type')]).toEqual([200, 'image/png']);
+		expect(r.headers.get('x-content-type-options')).toBe('nosniff');
+		expect(new Uint8Array(await r.arrayBuffer())).toEqual(PNG);
+	}
+	for (const doc of [id.secret, id.trash, id.write, 'x', ''])
+		expect((await pic(doc)).status).toBe(404);
+	expect((await pic(id.thesis, 'new')).status).toBe(404);
+	expect((await pic(id.thesis, 'anna')).status).toBe(404);
 });

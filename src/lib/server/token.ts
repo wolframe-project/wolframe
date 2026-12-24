@@ -1,11 +1,11 @@
-// The two routes for Commonplace, which asks from server to server, past Authelia: they check only
+// The routes for Commonplace, which asks from server to server, past Authelia: they check only
 // their own token (`API_TOKEN`), and only read. Without the variable they aren't there.
 import { error } from '@sveltejs/kit';
 import { same } from './access.ts';
 import { db } from './db.ts';
 import type { DocInfo } from './docs.ts';
 
-const ROUTES = ['/api/list', '/api/search'];
+const ROUTES = ['/api/list', '/api/search', '/api/picture'];
 
 /** The answer to a request without the right token, null to let it through, undefined for any other
  *  route. By the route's id: `/api/%6cist` is the same route. */
@@ -26,9 +26,11 @@ export function userIn(url: URL): string {
 	return user;
 }
 
-export const entry = ({ id, title, edited }: DocInfo) => ({
+export const entry = ({ id, title, edited, picture }: DocInfo) => ({
 	id,
 	title,
 	path: `/d/${id}`,
-	edited
+	edited,
+	/** When its picture was made, null without one. */
+	picture
 });

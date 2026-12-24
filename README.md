@@ -87,7 +87,7 @@ Commonplace's module "Typst" shows your documents beside your projects and finds
 echo "API_TOKEN=$(openssl rand -hex 32)" >> .env && docker compose up -d
 ```
 
-In Commonplace set `WOLFRAME_TOKEN` to the same value; its README names the other variables. The token can only read, but it reads the titles and the text of **everybody's** documents, so keep it like a password. A user is known here after opening Wolframe once.
+In Commonplace set `WOLFRAME_TOKEN` to the same value; its README names the other variables. The token can only read, but it reads the titles, the text and the first pages of **everybody's** documents, so keep it like a password. A user is known here after opening Wolframe once.
 
 ### Data and backups
 

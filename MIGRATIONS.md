@@ -6,7 +6,7 @@ Newest first. Each entry says what changed, whether existing data keeps working,
 
 **No action needed.** Nothing stored changed.
 
-- New, read-only: `GET /api/list` and `GET /api/search`, only with `Authorization: Bearer <API_TOKEN>`. Without the variable `API_TOKEN` they answer 404.
+- New, read-only: `GET /api/list`, `GET /api/search` and `GET /api/picture`, only with `Authorization: Bearer <API_TOKEN>`. Without the variable `API_TOKEN` they answer 404.
 
 ## 2026-12-24: Round 1
 

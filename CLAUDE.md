@@ -7,7 +7,7 @@ Run everything through `nix develop -c …`. Only bun, all dependencies are devD
 ## Rules
 
 - **New or changed screens, dialogs and states go into the design artifact first and need Markus's OK** (`docs/design-round-1.md`).
-- Every document route calls `need()` or `access()` (`server/access.ts`), nothing else decides who may do what. No access and no such document give the same 404. The two routes for Commonplace (`server/token.ts`) check only their token, show only what the named user can open, and only read.
+- Every document route calls `need()` or `access()` (`server/access.ts`), nothing else decides who may do what. No access and no such document give the same 404. The routes for Commonplace (`server/token.ts`) check only their token, show only what the named user can open, and only read.
 - `updates` is append-only. Nothing deletes from it except the purge of the trash after 30 days.
 - Changes of the database or of the shape of a document go into `MIGRATIONS.md`.
 - Tests, dev servers and builds get a scratch `DATA_DIR`.
