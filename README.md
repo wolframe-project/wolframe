@@ -1,0 +1,110 @@
+# Wolframe
+
+A self-hosted editor for [Typst](https://typst.app): text on the left, the finished pages on the right, updated while you type. Typst runs in the browser, the server only keeps the documents.
+
+- Documents in folders, search in titles and text, ZIP in and out, a trash for 30 days
+- Several files per document, pictures, your own fonts, packages from Typst Universe
+- Completion, hints, errors with their place, jumps between text and pages
+- Keeps working offline or after the login has ended, and sends the rest later
+- PDF export
+
+For Firefox and Chrome. Safari was much slower in tests ([measurements](docs/round-0.md)).
+
+> **No login in the app.** Wolframe takes the user's name from [Authelia](https://www.authelia.com) through the reverse proxy. It doesn't start without `PROXY_SECRET`, and answers nobody who doesn't send it.
+
+## Deployment
+
+```sh
+docker network create proxy                              # if Nginx Proxy Manager isn't on a shared network yet
+mkdir -p data && sudo chown 1000:1000 data
+echo "PROXY_SECRET=$(openssl rand -hex 32)" >> .env
+echo "AUTHELIA_URL=https://auth.example.com" >> .env      # optional
+docker compose up -d --build
+```
+
+The first build takes a while: it compiles Typst. The container listens on port 3000 and is only reachable on the `proxy` network.
+
+| Env               | Default         | Meaning                                                                        |
+| ----------------- | --------------- | ------------------------------------------------------------------------------ |
+| `PROXY_SECRET`    | – (required)    | Nginx Proxy Manager sends it as `X-Proxy-Secret`; every other request gets 401 |
+| `AUTHELIA_URL`    | unset           | Authelia's address; "Sign out" leads to its `/logout`. Unset: no "Sign out"    |
+| `COMMONPLACE_URL` | unset           | adds a link to Commonplace on the documents page                               |
+| `DATA_DIR`        | `/data`         | database, files, packages, fonts, backups                                      |
+| `PORT`            | `3000`          |                                                                                |
+| `TZ`              | the container's | backups are made after 3 o'clock                                               |
+| `DEV_USER`        | unset           | the user during development; ignored with `NODE_ENV=production`                |
+
+### Nginx Proxy Manager + Authelia
+
+1. In NPM add a proxy host `wolframe.example.com` → `wolframe`, port `3000`, with SSL.
+2. Add the Authelia snippets from the [Authelia NPM guide](https://www.authelia.com/integration/proxies/nginx-proxy-manager/) and put this in the host's **Advanced** tab:
+
+```nginx
+client_max_body_size 128m;
+include /snippets/authelia-location.conf;
+
+location / {
+    include /snippets/proxy.conf;
+    include /snippets/authelia-authrequest.conf;   # sets Remote-User for the app
+    proxy_set_header X-Proxy-Secret "<the PROXY_SECRET value>";
+    proxy_pass $forward_scheme://$server:$port;
+}
+
+# changes from other tabs arrive here as they happen
+location ~ ^/api/doc/[^/]+/events$ {
+    include /snippets/proxy.conf;
+    include /snippets/authelia-authrequest.conf;
+    proxy_set_header X-Proxy-Secret "<the PROXY_SECRET value>";
+    proxy_buffering off;
+    proxy_read_timeout 1h;
+    proxy_pass $forward_scheme://$server:$port;
+}
+```
+
+3. In Authelia's `access_control`, add a rule for the new host, for yourself:
+
+```yaml
+- domain: wolframe.example.com
+  policy: two_factor
+  subject: 'user:<you>'
+```
+
+**Before the first co-writer gets an account: limit every other rule in Authelia to yourself.** A rule without a `subject` lets in _every_ account, so a co-writer would also reach your mail in Commonplace and everything else behind this Authelia. Each of the other services needs:
+
+```yaml
+- domain: commonplace.example.com
+  policy: two_factor
+  subject: 'user:<you>'
+```
+
+and `default_policy: deny`. Only then add the co-writer to the rule for Wolframe: `subject: ['user:<you>', 'user:<co-writer>']`. (Sharing documents isn't built yet; everybody has only their own.)
+
+### Data and backups
+
+`data/` holds `wolframe.db`, `blobs/` (pictures, fonts, PDFs by content), `packages/` and `fonts/` (downloaded, can be deleted) and `backups/`: the database of the last 14 nights. These are on the same disk, so **back up the whole folder** to another machine. To restore, stop the container and put a file from `backups/` in the place of `wolframe.db` (and delete `wolframe.db-wal` and `-shm`); browsers that have newer text send it again when the document is opened.
+
+The server downloads packages from `packages.typst.org` and fonts from GitHub, each once.
+
+## Development
+
+```sh
+nix develop                          # bun, Rust, wasm-bindgen, binaryen
+bun install
+bun run core                         # core/ → core/pkg; again after changes in core/
+DEV_USER=me bun run dev              # http://localhost:5173, data in ./data
+```
+
+Checks:
+
+```sh
+(cd core && cargo test --release)
+bun run check && bun run lint && bun run test
+bun tests/browser/core.ts            # the compiler in Firefox and Chromium
+bun tests/browser/editor.ts          # the editor, in the built app
+bun tests/browser/app.ts             # documents, files, top bar
+bun bench/editor.ts firefox thesis   # how fast a page follows a letter
+```
+
+The browser tests need Playwright's browsers: `bunx playwright-core install firefox chromium`. `bun run build` opens a database, so give it a scratch `DATA_DIR`.
+
+MIT license.

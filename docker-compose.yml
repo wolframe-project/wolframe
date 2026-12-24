@@ -1,0 +1,18 @@
+services:
+  wolframe:
+    build: .
+    container_name: wolframe
+    restart: unless-stopped
+    environment:
+      TZ: Europe/Berlin # nightly backups are made after 3 o'clock
+      PROXY_SECRET: ${PROXY_SECRET:?put PROXY_SECRET=<openssl rand -hex 32> into .env}
+      AUTHELIA_URL: ${AUTHELIA_URL:-} # e.g. https://auth.example.com, for "Sign out"
+      COMMONPLACE_URL: ${COMMONPLACE_URL:-} # e.g. https://commonplace.example.com, for the link to it
+    volumes:
+      - ./data:/data # must be writable by uid 1000
+    networks: [proxy]
+    # no published ports: only Nginx Proxy Manager can reach the app
+
+networks:
+  proxy:
+    external: true # the Docker network Nginx Proxy Manager (and Authelia) are attached to

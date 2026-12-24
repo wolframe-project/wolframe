@@ -1,0 +1,11 @@
+.git
+.superpowers
+node_modules
+build
+data
+.svelte-kit
+core/target
+core/pkg
+bench/.cache
+.env*
+docs

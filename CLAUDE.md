@@ -1,0 +1,34 @@
+# Wolframe
+
+Typst editor: SvelteKit (client-side only) + Bun + SQLite, Typst as WASM in a worker, Yjs for the text. Design and plans are in `docs/superpowers/`, the approved look in `docs/design-round-1.md`.
+
+Run everything through `nix develop -c …`. Only bun, all dependencies are devDependencies (the build bundles them). Checks are listed in `README.md`.
+
+## Rules
+
+- **New or changed screens, dialogs and states go into the design artifact first and need Markus's OK** (`docs/design-round-1.md`).
+- Every document route calls `need()` or `access()` (`server/access.ts`), nothing else decides who may do what. No access and no such document give the same 404.
+- `updates` is append-only. Nothing deletes from it except the purge of the trash after 30 days.
+- Changes of the database or of the shape of a document go into `MIGRATIONS.md`.
+- Tests, dev servers and builds get a scratch `DATA_DIR`.
+- Firefox first, then Chrome: every browser test runs in both.
+
+## Where things are
+
+- `core/`: Rust. `src/lib.rs` is the compiler, `wasm.rs` its JavaScript side. Paths start with `/`, positions are UTF-16.
+- `src/lib/project.ts`: the shape of a document (files by id, `path` and `text` or `blob`), for browser and server.
+- `src/lib/sync.ts`: keeps browser, IndexedDB and server equal. `src/lib/server/docs.ts` is the other side.
+- `src/lib/core/client.svelte.ts`: keeps the worker equal to the `Y.Doc`, one compile at a time.
+- `src/lib/workspace.svelte.ts`: one open document; the components in `src/lib/components` work on it.
+- `src/lib/library.svelte.ts` + `DocList.svelte`: the documents page.
+
+## Good to know
+
+- `core/pkg` isn't in git: `bun run core` before the first build.
+- SvelteKit answers 403 to POST, PUT, PATCH and DELETE without a `content-type`: use `api()` from `src/lib/api.ts`.
+- `Y.UndoManager` for the editor needs `trackedOrigins: new Set()`, or it also undoes what others typed.
+- A compile that changes no page hardly ages Typst's cache (`QUIET` in `core/src/lib.rs`), or the next letter lays out everything again. A replacement must reach the core as one edit for the same reason.
+- Pages are changed in place (`src/lib/patch.ts`): replacing them froze Firefox for half a second.
+- Leaving a page: Chromium ends the event stream first and throws away IndexedDB's last writes. `Sync.leaving` therefore sends without asking and also writes to `localStorage`.
+- The content security policy is in `vite.config.ts`; the browser tests fail when it blocks something.
+- `sed` inside `nix develop` may be GNU's, outside it is the Mac's.
