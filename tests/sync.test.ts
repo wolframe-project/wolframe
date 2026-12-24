@@ -1,8 +1,8 @@
 import 'fake-indexeddb/auto';
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import * as Y from 'yjs';
 import { addText, files } from '../src/lib/project.ts';
-import { copies, openDoc, type Sync } from '../src/lib/sync.ts';
+import { copies, dropCopy, openDoc, type Sync } from '../src/lib/sync.ts';
 
 /** Repeatable randomness. */
 const random = (seed: number) => () => {
@@ -243,6 +243,76 @@ describe('trouble', () => {
 		expect(text(again).toString()).toBe('last star');
 		await saved(again);
 		expect(server.text.toString()).toBe('last star');
+	});
+	describe('leaving the page', () => {
+		const kept = new Map<string, string>();
+		beforeEach(() => {
+			kept.clear();
+			globalThis.localStorage = {
+				getItem: (k: string) => kept.get(k) ?? null,
+				setItem: (k: string, v: string) => void kept.set(k, v),
+				removeItem: (k: string) => void kept.delete(k),
+				key: (i: number) => [...kept.keys()][i] ?? null,
+				get length() {
+					return kept.size;
+				}
+			} as Storage;
+		});
+		afterEach(() => {
+			delete (globalThis as { localStorage?: Storage }).localStorage;
+		});
+		/** What a browser does that throws the last writes away with the page. */
+		const loseCopy = (id: string) =>
+			new Promise((ok) => (indexedDB.deleteDatabase(`wolframe:ana:${id}`).onsuccess = ok));
+
+		test('sends at once, even if the stream was closed before', async () => {
+			const server = new Fake();
+			const s = await open(server, fresh());
+			await until(() => s.status === 'saved');
+			server.cut();
+			server.requests = [];
+			files(s.doc)[0].text!.insert(0, 'last ');
+			s.leaving();
+			expect(server.requests).toContain('POST updates');
+			await until(() => server.text.toString() === 'last start');
+			// the tab was only hidden: once confirmed, nothing has to be kept
+			await until(() => s.status === 'saved' && !kept.size);
+		});
+		test('what could not be sent is there at the next opening, and is sent then', async () => {
+			const server = new Fake();
+			const id = fresh();
+			const s = await open(server, id);
+			await until(() => s.status === 'saved');
+			server.trouble = () => 'lost';
+			files(s.doc)[0].text!.insert(0, 'last ');
+			s.leaving();
+			await s.close();
+			await loseCopy(id);
+			expect((await copies('ana')).find((c) => c.id === id)).toEqual({ id, dirty: true });
+			expect((await copies('ben')).find((c) => c.id === id)).toBeUndefined();
+			server.trouble = () => null;
+			const again = await open(server, id);
+			await until(() => again.status === 'saved');
+			expect(server.text.toString()).toBe('last start');
+			await until(() => !kept.size);
+			await again.close();
+			expect((await copies('ana')).find((c) => c.id === id)?.dirty).toBe(false);
+		});
+		test('nothing is kept without need, and it goes with the copy', async () => {
+			const server = new Fake();
+			const id = fresh();
+			const s = await open(server, id);
+			await until(() => s.status === 'saved');
+			s.leaving();
+			expect(kept.size).toBe(0);
+			server.trouble = () => 'lost';
+			files(s.doc)[0].text!.insert(0, 'last ');
+			s.leaving();
+			expect(kept.size).toBe(1);
+			await s.close();
+			await dropCopy('ana', id);
+			expect(kept.size).toBe(0);
+		});
 	});
 	test('a deletion alone, made offline before closing, arrives', async () => {
 		const server = new Fake();

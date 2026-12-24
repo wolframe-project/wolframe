@@ -1,10 +1,15 @@
 // One open document: its text, its compiler, which file is open, and jumps between the panes.
+import type { EditorView } from '@codemirror/view';
+import { tick } from 'svelte';
 import * as Y from 'yjs';
+import { api, LIBRARY } from './api.ts';
 import { openCore, type Compiler } from './core/client.svelte.ts';
 import type { Place } from './core/types.ts';
 import { files, guessMain, type FileEntry } from './project.ts';
 import type { DocInfo } from './server/docs.ts';
+import { firstPage } from './picture.ts';
 import { openDoc, type Sync } from './sync.ts';
+import { zip } from './zip.ts';
 
 export class Workspace {
 	readonly sync: Sync;
@@ -27,10 +32,17 @@ export class Workspace {
 	});
 	file = $derived(this.files.find((f) => f.id === this.open));
 
+	readOnly = $derived.by(() => this.sync.role === 'read' || this.sync.status === 'refused');
+	/** The editor, and the text file it had last. */
+	view: EditorView | null = null;
+	lastText = '';
+
 	/** Files put in here, by hash: they can be used before the server has them. */
 	readonly uploads = new Map<string, Uint8Array>();
 	#undo = new Map<string, Y.UndoManager>();
 	#closed = false;
+	/** The first page as it is in the picture on the server; undefined = not looked at yet. */
+	#pictured: string | undefined;
 
 	constructor(user: string, id: string) {
 		this.sync = openDoc(user, id);
@@ -66,6 +78,56 @@ export class Workspace {
 		if (this.open && !this.file) this.open = this.main;
 	};
 
+	async setMeta(change: { title?: string; main?: string }) {
+		this.info = await api<DocInfo>('PATCH', `/api/doc/${this.sync.id}`, change);
+	}
+	/** Puts text where the cursor was, in the text file that was open last. */
+	async insert(make: (path: string) => string) {
+		const last = this.files.find((f) => f.id === this.lastText) ?? {
+			...this.files.find((f) => f.id === this.main)
+		};
+		if (!last.text || !last.path) return;
+		this.open = last.id!;
+		await tick();
+		this.view?.dispatch(this.view.state.replaceSelection(make(last.path)));
+		this.view?.focus();
+	}
+
+	/** All files as a ZIP, also those the server doesn't have yet. `missing`: couldn't be had. */
+	async zip(): Promise<{ bytes: Uint8Array<ArrayBuffer>; missing: string[] }> {
+		const missing: string[] = [];
+		const all = await Promise.all(
+			files(this.sync.doc).map(async (f) => {
+				const bytes = f.text
+					? new TextEncoder().encode(f.text.toString())
+					: await this.blob(f.blob!).catch(() => null);
+				if (!bytes) missing.push(f.path);
+				return bytes ? [{ path: f.path, bytes }] : [];
+			})
+		);
+		return { bytes: zip(all.flat()) as Uint8Array<ArrayBuffer>, missing };
+	}
+
+	/** The first page changed and isn't in the picture for the list of documents. */
+	get pictureOld() {
+		const hash = this.compiler?.pages[0]?.hash;
+		if (!hash || !this.info || this.sync.role === null || this.readOnly) return false;
+		if (this.#pictured === undefined) {
+			const { picture, edited } = this.info;
+			this.#pictured = picture && picture >= edited ? hash : '';
+		}
+		return hash !== this.#pictured;
+	}
+	async sendPicture() {
+		const page = this.compiler?.pages[0];
+		if (!page || !this.pictureOld) return;
+		const svg = await this.compiler!.svg(0);
+		const picture = svg && (await firstPage(svg, page.width, page.height));
+		if (!picture) return;
+		await api('PUT', `/api/doc/${this.sync.id}/picture`, picture);
+		this.#pictured = page.hash;
+	}
+
 	/** The undo steps of a file: only what was typed in this tab. */
 	undoOf(text: Y.Text, id: string): Y.UndoManager {
 		let u = this.#undo.get(id);
@@ -90,8 +152,13 @@ export class Workspace {
 	async close() {
 		this.#closed = true;
 		this.#map.unobserveDeep(this.#onChange);
+		await Promise.race([
+			this.sendPicture().catch(() => {}),
+			new Promise((r) => setTimeout(r, 3000))
+		]);
 		this.compiler?.close();
 		for (const u of this.#undo.values()) u.destroy();
 		await this.sync.close();
+		window.dispatchEvent(new Event(LIBRARY));
 	}
 }

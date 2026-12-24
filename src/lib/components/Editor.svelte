@@ -19,10 +19,10 @@
 	const compiler = $derived(ws.compiler);
 	const text = $derived(file?.text);
 	const path = $derived(file ? '/' + file.path : '');
-	const readOnly = $derived(ws.sync.role === 'read' || ws.sync.status === 'refused');
+	const readOnly = $derived(ws.readOnly);
 
 	$effect(() => {
-		view = new EditorView({ parent: box });
+		ws.view = view = new EditorView({ parent: box });
 		return () => view?.destroy();
 	});
 	// another file, another name for it, or no longer allowed to write
@@ -33,6 +33,7 @@
 		if (current.id)
 			left.set(current.id, { head: v.state.selection.main.head, top: v.scrollDOM.scrollTop });
 		current = { id, path };
+		ws.lastText = id;
 		v.setState(
 			stateFor(text, ws.undoOf(text, id), {
 				readOnly,

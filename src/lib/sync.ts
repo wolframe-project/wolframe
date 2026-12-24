@@ -60,14 +60,34 @@ async function dirtyMarks(name: string): Promise<[string, number][]> {
 /** The user's documents kept in this browser; `dirty` ones have edits that aren't on the server. */
 export async function copies(user: string): Promise<{ id: string; dirty: boolean }[]> {
 	const mine = (await databases()).filter((n) => n.startsWith(prefix(user)));
+	const last = lastKeys(prefix(user)).map((k) => k.slice(LAST.length, k.lastIndexOf(':')));
 	return Promise.all(
-		mine.map(async (n) => ({
+		[...new Set([...mine, ...last])].map(async (n) => ({
 			id: n.slice(prefix(user).length),
-			dirty: (await dirtyMarks(n)).length > 0
+			dirty: last.includes(n) || (await dirtyMarks(n)).length > 0
 		}))
 	);
 }
-export const dropCopy = (user: string, id: string) => clearDocument(prefix(user) + id);
+export async function dropCopy(user: string, id: string) {
+	for (const k of lastKeys(`${prefix(user)}${id}:`)) localStorage.removeItem(k);
+	await clearDocument(prefix(user) + id);
+}
+
+// Chromium throws away what IndexedDB hasn't written yet when a page is left. `localStorage` writes
+// at once, so the edits that aren't confirmed by then go there as well, until the next opening.
+
+const LAST = 'last:'; // + the database's name + ':' + the tab
+const LONGEST_LAST = 2_000_000; // browsers allow about 5 MB for everything
+
+function lastKeys(of: string): string[] {
+	try {
+		return Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i)!).filter((k) =>
+			k.startsWith(LAST + of)
+		);
+	} catch {
+		return []; // switched off
+	}
+}
 
 async function hasIndexedDB() {
 	try {
@@ -130,6 +150,7 @@ export class Sync {
 		if (typeof window !== 'undefined') {
 			window.addEventListener('online', this.retry);
 			window.addEventListener('focus', this.retry);
+			window.addEventListener('pagehide', this.leaving);
 			document.addEventListener('visibilitychange', this.#onVisibility);
 		}
 	}
@@ -174,10 +195,24 @@ export class Sync {
 			await this.#copy.whenSynced;
 		} else this.#stored = false;
 		if (this.#closed) return;
+		this.#loadLast(name);
 		// Comparing state vectors would miss deletions, so what was here is always offered
 		this.#full = this.doc.store.clients.size > 0;
 		this.#update();
 		this.#kick();
+	}
+	/** Edits that an earlier page could only keep in `localStorage`. */
+	#loadLast(name: string) {
+		for (const key of lastKeys(`${name}:`)) {
+			try {
+				// taken for an edit made here: marked, kept in the copy, and sent
+				Y.applyUpdate(this.doc, Uint8Array.fromBase64(localStorage.getItem(key)!));
+			} catch (e) {
+				console.error(e);
+			}
+			this.#write(async () => localStorage.removeItem(key));
+			if (!this.#copy) localStorage.removeItem(key);
+		}
 	}
 	/** One after the other; a failure means that nothing is kept (e.g. the disk is full). */
 	#write(fn: (copy: IndexeddbPersistence) => Promise<unknown>) {
@@ -198,6 +233,8 @@ export class Sync {
 		const old = this.#oldMarks;
 		this.#oldMarks = [];
 		this.#write((c) => c.del(DIRTY + this.client));
+		for (const k of lastKeys(`${prefix(this.user)}${this.id}:${this.client}`))
+			localStorage.removeItem(k);
 		// a tab that is still open may have made more edits since: then its mark stays
 		for (const [key, count] of old)
 			this.#write(async (c) => {
@@ -221,8 +258,33 @@ export class Sync {
 	};
 	/** Leaving the tab may be the last thing that happens to it. */
 	#onVisibility = () => {
-		if (document.visibilityState === 'hidden' && this.#pending.length) this.#kick();
+		if (document.visibilityState === 'hidden') this.leaving();
 		else if (document.visibilityState === 'visible') this.retry();
+	};
+
+	/** The page may be gone in a moment: there is only time for what needs no answer first. Whatever
+	 *  arrives twice changes nothing. */
+	leaving = () => {
+		if (!this.#pending.length || this.#closed) return;
+		const body = Y.mergeUpdates(this.#pending) as Uint8Array<ArrayBuffer>;
+		this.net
+			.fetch(`/api/doc/${this.id}/updates?client=${this.client}`, {
+				method: 'POST',
+				redirect: 'manual',
+				body,
+				headers: { 'content-type': 'application/octet-stream' },
+				keepalive: body.length < 60_000 // browsers refuse more
+			})
+			.catch(() => {});
+		try {
+			if (body.length < LONGEST_LAST)
+				localStorage.setItem(
+					`${LAST}${prefix(this.user)}${this.id}:${this.client}`,
+					body.toBase64()
+				);
+		} catch {
+			// full or switched off
+		}
 	};
 
 	// ---- the server ----
@@ -389,6 +451,7 @@ export class Sync {
 		if (typeof window !== 'undefined') {
 			window.removeEventListener('online', this.retry);
 			window.removeEventListener('focus', this.retry);
+			window.removeEventListener('pagehide', this.leaving);
 			document.removeEventListener('visibilitychange', this.#onVisibility);
 		}
 		await this.#writes;

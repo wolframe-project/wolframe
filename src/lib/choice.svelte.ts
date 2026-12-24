@@ -7,22 +7,37 @@ export const choice = $state({
 	/** Text field value (prompt mode) or null (buttons only). */
 	input: null as string | null,
 	placeholder: '',
+	/** The button that does nothing; '' = none. */
+	cancel: 'Cancel',
 	resolve: null as null | ((v: string | null) => void)
 });
 
 export function choose(
 	title: string,
 	options: typeof choice.options,
-	description = ''
+	description = '',
+	cancel = 'Cancel'
 ): Promise<string | null> {
 	choice.resolve?.(null);
 	return new Promise((resolve) =>
-		Object.assign(choice, { open: true, title, description, options, input: null, resolve })
+		Object.assign(choice, {
+			open: true,
+			title,
+			description,
+			options,
+			cancel,
+			input: null,
+			resolve
+		})
 	);
 }
 
 export const confirmAction = async (title: string, description = '', label = 'Delete') =>
 	(await choose(title, [{ value: 'ok', label, destructive: true }], description)) === 'ok';
+
+/** Says something that has to be read. */
+export const say = (title: string, description = '') =>
+	choose(title, [{ value: 'ok', label: 'OK' }], description, '');
 
 /** Ask for a line of text; resolves to the trimmed text, or null when cancelled/empty. */
 export async function ask(

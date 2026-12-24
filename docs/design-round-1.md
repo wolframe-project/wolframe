@@ -1,6 +1,6 @@
 # Design of round 1
 
-Approved by Markus on 2026-12-24: [Wolframe: solo editor](https://claude.ai/artifact/BEZ7zqQ9wTTquH5vFyJEzo), version `1798067964-117b`.
+Approved by Markus on 2026-12-24: [Wolframe: solo editor](https://claude.ai/artifact/BEZ7zqQ9wTTquH5vFyJEzo), version `1798067964-117b`; the eight boards added later (folder menu, Move to…, copy of a document, deleting a folder, the "in the trash" message, find and replace, "Preparing the preview…", "The preview stopped") on the same day, version `1798068313-6391`.
 
 Decided with it:
 

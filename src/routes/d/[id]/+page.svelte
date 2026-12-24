@@ -1,35 +1,156 @@
 <script lang="ts">
-	import { page } from '$app/state';
+	import { mode } from 'mode-watcher';
 	import { untrack } from 'svelte';
+	import { toast } from 'svelte-sonner';
+	import { goto } from '$app/navigation';
+	import { page } from '$app/state';
+	import { api, attempt, download, fileName } from '#lib/api.ts';
+	import { choose } from '#lib/choice.svelte.ts';
+	import Grip from '#lib/components/app/Grip.svelte';
 	import Editor from '#lib/components/Editor.svelte';
+	import FileList from '#lib/components/FileList.svelte';
+	import FileView from '#lib/components/FileView.svelte';
 	import Preview from '#lib/components/Preview.svelte';
 	import Problems from '#lib/components/Problems.svelte';
+	import TopBar from '#lib/components/TopBar.svelte';
+	import { prefs, remember } from '#lib/prefs.svelte.ts';
 	import { Workspace } from '#lib/workspace.svelte.ts';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
 
 	let ws = $state.raw<Workspace>();
+	const user = $derived(data.user.name);
+	const id = $derived(page.params.id!);
 	$effect(() => {
-		const { user } = data;
-		const id = page.params.id!;
-		const w = untrack(() => new Workspace(user.name, id));
+		const [u, i] = [user, id];
+		const w = untrack(() => new Workspace(u, i));
 		ws = w;
 		return () => void w.close();
 	});
 	$effect(() => {
 		if (ws?.sync.ready) untrack(() => ws!.start());
 	});
+	// the picture for the list of documents
+	$effect(() => {
+		if (!ws?.pictureOld || ws.compiler?.busy) return;
+		const w = ws;
+		const t = setTimeout(() => w.sendPicture().catch(() => {}), 3000);
+		return () => clearTimeout(t);
+	});
+
+	// ---- no access, or no longer ----
+
+	const refused = $derived(ws?.sync.status === 'refused');
+	$effect(() => {
+		if (!refused) return;
+		untrack(() => {
+			if (ws!.sync.unsent) void keep();
+			else if (!ws!.sync.ready) {
+				toast("This document doesn't exist, or you have no access to it");
+				void goto('/', { replaceState: true });
+			}
+		});
+	});
+	async function keep() {
+		const w = ws!;
+		const answer = await choose(
+			'You no longer have access to this document',
+			[
+				{ value: 'zip', label: 'Download as ZIP' },
+				{ value: 'new', label: 'Save as a new document' }
+			],
+			'Some of your changes were not sent before that. They are still in this browser; choose where they should go.',
+			'Later'
+		);
+		if (!answer) return;
+		const title = w.info?.title ?? 'Untitled';
+		await attempt(async () => {
+			const { bytes, missing } = await w.zip();
+			if (answer === 'zip') download(`${fileName(title)}.zip`, bytes, 'application/zip');
+			else {
+				const to = `/api/import?title=${encodeURIComponent(title)}`;
+				const made = await api<{ id: string }>('POST', to, bytes);
+				await w.sync.discard();
+				await goto(`/d/${made.id}`);
+			}
+			if (missing.length) toast(`Missing, they can't be loaded: ${missing.join(', ')}`);
+		});
+	}
+
+	// ---- the panes ----
+
+	let width = $state(window.innerWidth);
+	const narrow = $derived(width < 1000);
+	/** In a narrow window the files lie over the source. */
+	let drawer = $state(false);
+	$effect(() => {
+		void ws?.open;
+		untrack(() => (drawer = false));
+	});
+	const MIN = 280;
+	const files = $derived(prefs.files && !narrow);
+	const left = $derived(files ? Math.min(prefs.filesWidth, width - 2 * MIN) : 0);
+	const right = $derived(
+		Math.round(Math.max(MIN, Math.min(prefs.previewWidth * width, width - left - MIN)))
+	);
+	const other = $derived(ws?.file?.blob ? ws.file : null);
+
 	/** For the browser tests. */
 	const expose = (w: Workspace) => (el: HTMLElement) => void Object.assign(el, { workspace: w });
 </script>
 
+<svelte:window bind:innerWidth={width} />
+
 {#if ws}
-	<div data-workspace {@attach expose(ws)} class="flex h-dvh min-h-0">
-		<main class="flex min-w-0 flex-1 flex-col">
-			<div class="min-h-0 flex-1"><Editor {ws} /></div>
-			<Problems {ws} />
-		</main>
-		<div class="w-2/5 border-l"><Preview {ws} /></div>
-	</div>
+	{#key ws}
+		<div data-workspace {@attach expose(ws)} class="flex h-dvh min-h-0 flex-col">
+			<TopBar
+				{ws}
+				narrow={narrow || !prefs.files}
+				showFiles={() => (narrow ? (drawer = !drawer) : remember({ files: true }))}
+				{keep}
+			/>
+			<div class="relative flex min-h-0 flex-1">
+				{#if files}
+					<div class="shrink-0" style="width: {left}px"><FileList {ws} /></div>
+					<Grip
+						label="Width of the files"
+						side="left"
+						value={left}
+						min={160}
+						max={Math.min(480, width - right - MIN)}
+						change={(filesWidth) => remember({ filesWidth })}
+					/>
+				{:else if drawer}
+					<button
+						class="absolute inset-0 z-10 bg-black/28"
+						aria-label="Close files"
+						onclick={() => (drawer = false)}
+					></button>
+					<div class="absolute inset-y-0 left-0 z-10 w-60 shadow-panel"><FileList {ws} /></div>
+				{/if}
+				<main class="flex min-w-0 flex-1 flex-col">
+					<div class="relative min-h-0 flex-1">
+						<Editor {ws} />
+						{#if other}<FileView {ws} path={other.path} hash={other.blob!} />{/if}
+					</div>
+					<Problems {ws} />
+				</main>
+				{#if prefs.preview}
+					<Grip
+						label="Width of the preview"
+						side="right"
+						value={right}
+						min={MIN}
+						max={width - left - MIN}
+						change={(px) => remember({ previewWidth: px / width })}
+					/>
+					<div class="shrink-0" style="width: {right}px">
+						<Preview {ws} dark={prefs.darkPages && mode.current === 'dark'} />
+					</div>
+				{/if}
+			</div>
+		</div>
+	{/key}
 {/if}

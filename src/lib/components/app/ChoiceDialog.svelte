@@ -12,14 +12,13 @@
 		choice.resolve = null;
 		choice.open = false;
 	}
-	// the last option is the primary (ink) button, others are outlined; with several options
-	// "Cancel" steps back to a plain text button
+	// the last option is the primary (ink) button, others are outlined, "Cancel" is plain text
 	const several = $derived(choice.options.length > 1);
 </script>
 
 <AlertDialog.Root bind:open={choice.open} onOpenChange={(o) => !o && done(null)}>
 	<AlertDialog.Content
-		class="gap-1.5 rounded-[14px] p-5 sm:max-w-[420px]"
+		class="gap-1.5 rounded-[14px] p-5 sm:max-w-[440px]"
 		onOpenAutoFocus={(e) => {
 			if (!inputEl) return; // prompt mode: start in the text field
 			e.preventDefault();
@@ -46,13 +45,14 @@
 			/>
 		{/if}
 		<AlertDialog.Footer class="mt-3.5 flex-row justify-end gap-2">
-			<AlertDialog.Cancel
-				class={buttonVariants({ variant: several ? 'ghost' : 'outline' }) +
-					(several ? ' text-muted-foreground' : '')}
-				onclick={() => done(null)}
-			>
-				Cancel
-			</AlertDialog.Cancel>
+			{#if choice.cancel}
+				<AlertDialog.Cancel
+					class={buttonVariants({ variant: 'ghost' }) + ' text-muted-foreground'}
+					onclick={() => done(null)}
+				>
+					{choice.cancel}
+				</AlertDialog.Cancel>
+			{/if}
 			{#each choice.options as o, i (o.value)}
 				<AlertDialog.Action
 					class={buttonVariants({

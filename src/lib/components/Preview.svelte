@@ -3,6 +3,8 @@
 	import Page from './Page.svelte';
 	import type { Workspace } from '#lib/workspace.svelte.ts';
 
+	import { Button } from './ui/button/index.ts';
+
 	let { ws, dark = false }: { ws: Workspace; dark?: boolean } = $props();
 
 	const GAP = 16;
@@ -104,7 +106,14 @@
 			{/each}
 		</div>
 	</div>
-	{#if old}
+	{#if compiler?.failure}
+		<div class="pill top-3 flex items-center gap-2.5 p-1 pl-3">
+			The preview stopped after several crashes
+			<Button size="sm" onclick={() => compiler.restart()}>Start again</Button>
+		</div>
+	{:else if !pages.length && (!compiler || compiler.busy)}
+		<div class="pill top-3 px-3 py-1.5">Preparing the preview…</div>
+	{:else if old}
 		<div class="pill top-3 px-3 py-1.5">Showing the last version without errors</div>
 	{/if}
 	{#if pages.length}

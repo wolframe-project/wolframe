@@ -15,19 +15,20 @@ export async function app() {
 		mkdirSync(join(kept, d), { recursive: true });
 		symlinkSync(join(kept, d), join(dir, d));
 	}
-	const server = await start({}, dir);
+	const server = await start(
+		{ AUTHELIA_URL: 'http://auth.test', COMMONPLACE_URL: 'http://commonplace.test' },
+		dir
+	);
 	const as = server.as('markus');
-	const state = {
-		/** Answers instead of the server if it returns something. */
-		trouble: (() => null) as (req: Request) => Response | null
-	};
+	/** Requests that get this status instead of an answer, by a part of their address. */
+	const blocked = new Map<string, number>();
 	const proxy = Bun.serve({
 		port: 0,
 		hostname: '127.0.0.1',
 		idleTimeout: 0,
 		async fetch(req) {
-			const bad = state.trouble(req);
-			if (bad) return bad;
+			for (const [part, status] of blocked)
+				if (req.url.includes(part)) return new Response('', { status });
 			const u = new URL(req.url);
 			const r = await as(u.pathname + u.search, {
 				method: req.method,
@@ -43,7 +44,7 @@ export async function app() {
 	});
 	return {
 		url: proxy.url.href.replace(/\/$/, ''),
-		state,
+		blocked,
 		server,
 		as,
 		/** A new document with these files; its id. */
@@ -98,7 +99,12 @@ export async function run(tests: Test[], only = process.env.ONLY) {
 					console.log(`ok    ${kind.name()}: ${name}`);
 				} catch (e) {
 					bad++;
-					await page.screenshot({ path: join(scratch(), 'failed.png') }).catch(() => {});
+					if (process.env.SHOTS)
+						await page
+							.screenshot({
+								path: join(process.env.SHOTS, `${kind.name()} ${name.slice(0, 30)}.png`)
+							})
+							.catch(() => {});
 					console.log(
 						`FAIL  ${kind.name()}: ${name}\n${(e as Error).message.slice(0, 600)}\n${errors.join('\n')}`
 					);

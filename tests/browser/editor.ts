@@ -261,6 +261,7 @@ await run([
 			await page.waitForTimeout(300);
 			equal(opened, 0);
 			equal(await page.title(), title);
+			await page.keyboard.press('Escape'); // Firefox scrolls after a middle click, until the next one
 			const b = await at(1);
 			const popup = page.context().waitForEvent('page');
 			await page.mouse.click(b.x, b.y);

@@ -11,6 +11,7 @@
 		title = 'More',
 		label,
 		text,
+		icon,
 		open = $bindable(false),
 		class: className,
 		children
@@ -20,6 +21,8 @@
 		label?: string;
 		/** Shown instead of the dots. */
 		text?: string;
+		/** Shown instead of the dots. */
+		icon?: Snippet;
 		open?: boolean;
 		class?: string;
 		children: Snippet;
@@ -36,11 +39,22 @@
 			className
 		)}
 	>
-		{#if text}{text}<ChevronDown class="size-3.5 text-muted-foreground" />{:else}<Ellipsis
-				class="size-4"
-			/>{/if}
+		{#if text}{text}<ChevronDown
+				class="size-3.5 text-muted-foreground"
+			/>{:else if icon}{@render icon()}{:else}<Ellipsis class="size-4" />{/if}
 	</DropdownMenu.Trigger>
-	<DropdownMenu.Content align="end" sideOffset={6} class="calm-menu w-auto min-w-54">
+	<DropdownMenu.Content
+		align="end"
+		sideOffset={6}
+		class="calm-menu w-auto min-w-54"
+		onCloseAutoFocus={(e) => {
+			// "Rename" opened a field: the focus belongs there, not back on this button
+			const field = document.querySelector<HTMLElement>('[data-rename]');
+			if (!field) return;
+			e.preventDefault();
+			field.focus();
+		}}
+	>
 		{@render children()}
 	</DropdownMenu.Content>
 </DropdownMenu.Root>

@@ -56,6 +56,16 @@ export const theme = EditorView.theme({
 	},
 	'.cm-problem-warning': { textDecorationColor: 'var(--muted-foreground)' },
 
+	'.cm-panels': { background: 'transparent', color: 'inherit' },
+	'.cm-panels-top': { borderBottom: '1px solid var(--border)' },
+	'.cm-searchMatch': {
+		background: 'color-mix(in srgb, var(--foreground) 14%, transparent)',
+		borderRadius: '2px'
+	},
+	'.cm-searchMatch-selected': {
+		background: 'color-mix(in srgb, var(--foreground) 30%, transparent)'
+	},
+
 	'.cm-tooltip': { ...popup, fontFamily: 'var(--font-sans)', fontSize: '13px' },
 	'.cm-tip': { maxWidth: '420px', padding: '8px 12px', whiteSpace: 'pre-wrap', lineHeight: '1.5' },
 	'.cm-tip-code': { fontFamily: mono, fontSize: '12px' },

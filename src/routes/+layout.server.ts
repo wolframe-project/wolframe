@@ -1,3 +1,12 @@
 import type { LayoutServerLoad } from './$types';
 
-export const load: LayoutServerLoad = ({ locals }) => ({ user: locals.user });
+const base = (url: string | undefined) => url?.replace(/\/+$/, '') || null;
+
+export const load: LayoutServerLoad = ({ locals }) => {
+	const auth = base(process.env.AUTHELIA_URL);
+	return {
+		user: locals.user,
+		logout: auth && `${auth}/logout`,
+		commonplace: base(process.env.COMMONPLACE_URL)
+	};
+};

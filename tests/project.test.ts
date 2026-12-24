@@ -7,8 +7,10 @@ import {
 	files,
 	guessMain,
 	removeFile,
+	removeFiles,
 	rename,
-	renameFolder
+	renameFolder,
+	replaceFile
 } from '../src/lib/project.ts';
 
 const paths = (d: Y.Doc) =>
@@ -112,4 +114,41 @@ test('guessMain', () => {
 	expect(guessMain(['b.typ', 'a.typ'])).toBe('a.typ');
 	expect(guessMain(['lib/x.typ', 'a.png'])).toBe('lib/x.typ');
 	expect(guessMain(['a.png'])).toBeNull();
+});
+
+test('replaced with other contents, a file stays the same file', () => {
+	const d = new Y.Doc();
+	const id = addText(d, 'a.typ', 'one');
+	const text = files(d)[0].text!;
+	replaceFile(d, id, { text: '\uFEFFtwo\r\n' });
+	expect(files(d)[0].text).toBe(text); // an editor on it goes on
+	expect(text.toString()).toBe('two\n');
+	replaceFile(d, id, { blob: hash });
+	expect(files(d)).toEqual([{ id, path: 'a.typ', blob: hash }]);
+	replaceFile(d, id, { text: 'three' });
+	expect(files(d)[0].text?.toString()).toBe('three');
+	expect(files(d)[0].id).toBe(id);
+});
+
+test('removed files come back as they were, with what others did meanwhile', () => {
+	const d = new Y.Doc();
+	const a = addText(d, 'x/a.typ', 'text');
+	const b = addBlob(d, 'x/b.png', hash);
+	const c = addText(d, 'c.typ', '');
+	const back = removeFiles(d, [a, b]);
+	expect(paths(d)).toEqual(['c.typ']);
+	files(d)[0].text!.insert(0, 'later');
+	back();
+	expect(paths(d)).toEqual(['c.typ', 'x/a.typ', 'x/b.png']);
+	expect(
+		files(d)
+			.find((f) => f.id === a)
+			?.text?.toString()
+	).toBe('text');
+	expect(files(d).find((f) => f.id === b)?.blob).toBe(hash);
+	expect(
+		files(d)
+			.find((f) => f.id === c)
+			?.text?.toString()
+	).toBe('later');
 });

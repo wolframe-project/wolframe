@@ -12,6 +12,7 @@ import {
 } from '@codemirror/view';
 import { yCollab, yUndoManagerKeymap } from 'y-codemirror.next';
 import type * as Y from 'yjs';
+import { find } from './find.ts';
 import { theme } from './theme.ts';
 
 export const stateFor = (
@@ -32,6 +33,7 @@ export const stateFor = (
 			EditorState.readOnly.of(readOnly),
 			lineNumbers(),
 			drawSelection(),
+			find,
 			highlightActiveLine(),
 			bracketMatching(),
 			codeFolding(),

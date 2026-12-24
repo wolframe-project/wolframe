@@ -79,8 +79,9 @@ function add(doc: Y.Doc, path: string, key: 'text' | 'blob', value: unknown) {
 	return id;
 }
 /** Line ends become `\n`: the editor counts them as one character, so must the text. */
+const plain = (text: string) => text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
 export const addText = (doc: Y.Doc, path: string, text: string) =>
-	add(doc, path, 'text', new Y.Text(text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n')));
+	add(doc, path, 'text', new Y.Text(plain(text)));
 export const addBlob = (doc: Y.Doc, path: string, hash: string) => add(doc, path, 'blob', hash);
 
 export function rename(doc: Y.Doc, id: string, path: string) {
@@ -96,6 +97,34 @@ export function renameFolder(doc: Y.Doc, from: string, to: string) {
 }
 export function removeFile(doc: Y.Doc, id: string) {
 	map(doc).delete(id);
+}
+/** Removes them; the function returned puts them back. */
+export function removeFiles(doc: Y.Doc, ids: string[]): () => void {
+	const mine = {};
+	const undo = new Y.UndoManager(map(doc), { trackedOrigins: new Set([mine]) });
+	doc.transact(() => ids.forEach((id) => map(doc).delete(id)), mine);
+	return () => {
+		undo.undo();
+		undo.destroy();
+	};
+}
+/** Other contents for the same file. */
+export function replaceFile(doc: Y.Doc, id: string, to: { text: string } | { blob: string }) {
+	const e = entry(doc, id);
+	if (!e) return;
+	doc.transact(() => {
+		const old = e.get('text');
+		if ('blob' in to) {
+			e.set('blob', to.blob);
+			e.delete('text');
+		} else if (old instanceof Y.Text) {
+			old.delete(0, old.length);
+			old.insert(0, plain(to.text));
+		} else {
+			e.set('text', new Y.Text(plain(to.text)));
+			e.delete('blob');
+		}
+	});
 }
 
 /** The file to compile: `main.typ`, else the only `.typ` at the top, else the first. */
