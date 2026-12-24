@@ -66,6 +66,18 @@ db.run(`CREATE TABLE IF NOT EXISTS releases (
 	name TEXT NOT NULL, version TEXT NOT NULL, by TEXT NOT NULL, at TEXT NOT NULL, blob TEXT NOT NULL,
 	PRIMARY KEY (name, version)
 )`);
+// since round 3: the document and its update a release was made from, its manifest as JSON, and a
+// hash of its files
+for (const c of ['doc TEXT', 'seq INTEGER', 'data TEXT', 'digest TEXT'])
+	if (
+		!db.query('SELECT 1 FROM pragma_table_info(?) WHERE name = ?').get('releases', c.split(' ')[0])
+	)
+		db.run(`ALTER TABLE releases ADD COLUMN ${c}`);
+// documents with a typst.toml; name and version are null while it is broken
+db.run(`CREATE TABLE IF NOT EXISTS manifests (
+	doc TEXT PRIMARY KEY, name TEXT, version TEXT, data TEXT NOT NULL
+)`);
+db.run('CREATE INDEX IF NOT EXISTS manifests_name ON manifests (name)');
 db.run(
 	'CREATE TABLE IF NOT EXISTS users (name TEXT PRIMARY KEY, display TEXT NOT NULL, seen TEXT NOT NULL)'
 );
@@ -81,8 +93,8 @@ export function blobPath(hash: string): string {
 	return join(BLOBS, hash.slice(0, 2), hash);
 }
 
-/** Stores the bytes for a document and returns their hash. */
-export function putBlob(doc: string, bytes: Uint8Array): string {
+/** Stores the bytes and returns their hash. */
+export function writeBlob(bytes: Uint8Array): string {
 	const hash = new Bun.CryptoHasher('sha256').update(bytes).digest('hex');
 	const file = blobPath(hash);
 	if (!existsSync(file)) {
@@ -91,6 +103,12 @@ export function putBlob(doc: string, bytes: Uint8Array): string {
 		writeFileSync(part, bytes, { flush: true });
 		renameSync(part, file);
 	}
+	return hash;
+}
+
+/** The same for a document, which may serve them from then on. */
+export function putBlob(doc: string, bytes: Uint8Array): string {
+	const hash = writeBlob(bytes);
 	db.run('INSERT OR IGNORE INTO doc_blobs (doc, hash) VALUES (?, ?)', [doc, hash]);
 	return hash;
 }

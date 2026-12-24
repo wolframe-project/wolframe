@@ -104,6 +104,9 @@ describe('who may do what', () => {
 		['PUT', '/folder', json({ folder: null }, 'PUT'), 200, 200, 200],
 		['PUT', '/picture', bin(PNG), 200, 200, 403],
 		['GET', '/picture', {}, 200, 200, 200],
+		['GET', '/package', {}, 200, 200, 200],
+		// (not a package: refused, but only the owner hears it)
+		['POST', '/release', json({ version: '1.0.0' }), 409, 403, 403],
 		['POST', '/restore', {}, 200, 403, 403],
 		['DELETE', '', {}, 200, 403, 403]
 	];
@@ -361,5 +364,114 @@ describe('documents', () => {
 			await Bun.sleep(50);
 		}
 		expect(hits.map((h) => h.id)).toEqual([id]);
+	});
+});
+
+describe('own packages', () => {
+	const TOML = (version: string) =>
+		`[package]\nname = "sheet"\nversion = "${version}"\nentrypoint = "lib.typ"\ndescription = "S"\n[template]\npath = "t"\nentrypoint = "start.typ"\n`;
+	const list = files;
+	const sheet = (version: string) => ({
+		'typst.toml': TOML(version),
+		'lib.typ': '#let x = 1',
+		't/start.typ': 'Start',
+		't/sub/b.typ': 'B'
+	});
+	const pack = async (user: string, all: Record<string, string>) => {
+		const { zip } = await import('../src/lib/zip.ts');
+		const bytes = zip(
+			Object.entries(all).map(([path, t]) => ({ path, bytes: new TextEncoder().encode(t) }))
+		);
+		const r = await s.as(user)('/api/import?title=Sheets', bin(bytes));
+		return ((await r.json()) as { id: string }).id;
+	};
+	const url = (version: string, ext = 'tar.gz') => `/packages/wolframe/sheet-${version}.${ext}`;
+	const release = (user: string, id: string, version: string) =>
+		s.as(user)(`/api/doc/${id}/release`, json({ version }));
+
+	test('working copy, release, list, folder for the CLI, template', async () => {
+		const id = await pack('pia', sheet('1.0.0'));
+		const [mine, other, none] = await Promise.all([
+			s.as('pia')(url('1.0.0')),
+			s.as('eve')(url('1.0.0')),
+			s.as('eve')(url('7.0.0'))
+		]);
+		expect([mine.status, other.status, none.status]).toEqual([200, 404, 404]);
+		expect(await other.text()).toBe(await none.text());
+		expect(mine.headers.get('cache-control')).toBe('no-store');
+		const live = mine.headers.get('x-working-copy');
+		expect(live).toBeString();
+		const got = await new Bun.Archive(await mine.bytes()).files();
+		expect(await got.get('lib.typ')!.text()).toBe('#let x = 1');
+
+		// asking whether it changed costs nothing
+		const head = await s.as('pia')(url('1.0.0'), { method: 'HEAD' });
+		expect([head.status, head.headers.get('x-working-copy')]).toEqual([200, live]);
+
+		expect((await release('pia', id, '1.0.1')).status).toBe(409);
+		expect((await release('pia', id, '1.0.0')).status).toBe(200);
+		const again = await release('pia', id, '1.0.0');
+		expect(again.status).toBe(409);
+		expect(((await again.json()) as { message: string }).message).toMatch(/released already/);
+		const free = await s.as('eve')(url('1.0.0'));
+		expect(free.status).toBe(200);
+		expect(free.headers.get('x-working-copy')).toBeNull();
+		expect(free.headers.get('cache-control')).toBe('private, max-age=31536000');
+
+		const all = (await (await s.as('eve')('/api/packages/wolframe')).json()) as object[];
+		expect(all).toMatchObject([{ name: 'sheet', version: '1.0.0', doc: null, template: true }]);
+		const st = (await (await s.as('pia')(`/api/doc/${id}/package`)).json()) as object;
+		expect(st).toMatchObject({ name: 'sheet', changed: false, releases: [{ version: '1.0.0' }] });
+
+		const z = await s.as('eve')(url('1.0.0', 'zip'));
+		expect(z.headers.get('content-disposition')).toContain('sheet-1.0.0.zip');
+		const { unzipSync } = await import('fflate');
+		expect(Object.keys(unzipSync(await z.bytes())).sort()).toEqual(
+			['lib.typ', 't/start.typ', 't/sub/b.typ', 'typst.toml'].map(
+				(f) => `wolframe/sheet/1.0.0/${f}`
+			)
+		);
+
+		const made = await s.as('eve')('/api/doc', json({ title: 'New', template: 'sheet:1.0.0' }));
+		const { id: fresh } = (await made.json()) as { id: string };
+		const doc = await open('eve', fresh);
+		expect(list(doc).map((f) => f.path)).toEqual(['start.typ', 'sub/b.typ']);
+		const meta = (await (await s.as('eve')(`/api/doc/${fresh}`)).json()) as { main: string };
+		expect(list(doc).find((f) => f.id === meta.main)!.path).toBe('start.typ');
+		for (const bad of ['sheet:9.0.0', 'nope:1.0.0', '../x', 7])
+			expect((await s.as('eve')('/api/doc', json({ template: bad }))).status).toBe(404);
+	});
+	test('names that could lead elsewhere', async () => {
+		for (const f of [
+			'..%2F..%2Fx-1.0.0.tar.gz',
+			'sheet-1.0.tar.gz',
+			'sheet-1.0.0',
+			'Sheet-1.0.0.zip'
+		])
+			expect((await s.as('pia')(`/packages/wolframe/${f}`)).status).toBe(404);
+	});
+	test('the ZIP of a document brings the packages it uses', async () => {
+		const { unzip } = await import('../src/lib/zip.ts');
+		const toml = (n: string) =>
+			`[package]\nname = "${n}"\nversion = "0.1.0"\nentrypoint = "lib.typ"`;
+		// they import each other in a circle
+		await pack('zoe', { 'typst.toml': toml('one'), 'lib.typ': '#import "@wolframe/two:0.1.0"' });
+		await pack('zoe', { 'typst.toml': toml('two'), 'lib.typ': '#import "@wolframe/one:0.1.0"' });
+		const id = await pack('zoe', {
+			'main.typ': '#import "@wolframe/one:0.1.0": *\n#import "@wolframe/gone:1.0.0"'
+		});
+		const get = async (id: string) =>
+			unzip(await (await s.as('zoe')(`/api/doc/${id}/zip`)).bytes())
+				.map((f) => f.path)
+				.sort();
+		const p = (n: string) =>
+			['lib.typ', 'typst.toml'].map((f) => `typst-packages/wolframe/${n}/0.1.0/${f}`);
+		expect(await get(id)).toEqual(
+			['main.typ', 'typst-packages/README.txt', ...p('one'), ...p('two')].sort()
+		);
+		expect(await get(await pack('zoe', { 'main.typ': 'x', 'b.typ': '' }))).toEqual([
+			'b.typ',
+			'main.typ'
+		]);
 	});
 });

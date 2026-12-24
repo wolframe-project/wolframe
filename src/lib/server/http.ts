@@ -33,6 +33,9 @@ export function title(v: unknown, or: string): string {
 	return v.replace(/\s+/g, ' ').trim().slice(0, 200) || or;
 }
 
+/** A year, in seconds. */
+export const FOREVER = 31_536_000;
+
 /** An answer the browser may keep for `seconds`; 502 if what it needs from outside can't be had. */
 export async function cached(get: () => Promise<Response>, seconds: number): Promise<Response> {
 	try {
@@ -52,7 +55,7 @@ export const cachedFile = (path: Promise<string | null>) =>
 		return new Response(Bun.file(file), {
 			headers: { 'content-type': 'application/octet-stream' }
 		});
-	}, 31_536_000);
+	}, FOREVER);
 
 /** A folder's id in a request; none means the top. */
 export function folderId(v: unknown): string | null {

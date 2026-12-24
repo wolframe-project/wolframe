@@ -1,10 +1,11 @@
 // Documents: the append-only log of Yjs updates, kept in memory as a `Y.Doc` while in use.
 import { readFileSync } from 'node:fs';
 import * as Y from 'yjs';
-import { addBlob, addText, files, guessMain } from '#lib/project.ts';
+import { addBlob, addText, files, guessMain, type FileEntry } from '#lib/project.ts';
 import { asText, type Packed } from '#lib/zip.ts';
 import type { Role } from './access.ts';
 import { blobPath, db, now, putBlob, reclaimBlob } from './db.ts';
+import { manifest } from './manifest.ts';
 
 const IDLE = 5 * 60_000;
 const SEARCH_DELAY = 2000;
@@ -97,6 +98,27 @@ const store = (id: string, seq: number, user: string, data: Uint8Array) =>
 		data
 	]);
 
+/** Writes down what `typst.toml` says, with every change: packages are found by it. */
+function noteManifest(id: string, all: FileEntry[]) {
+	const m = manifest(all);
+	if (!m) return void db.run('DELETE FROM manifests WHERE doc = ?', [id]);
+	const [name, version] = 'fault' in m ? [null, null] : [m.name, m.version];
+	db.run(
+		`INSERT INTO manifests (doc, name, version, data) VALUES (?, ?, ?, ?)
+		 ON CONFLICT (doc) DO UPDATE SET name = excluded.name, version = excluded.version,
+		 data = excluded.data WHERE data != excluded.data`,
+		[id, name, version, JSON.stringify(m)]
+	);
+}
+/** At the start, once: documents that had a `typst.toml` before there were packages. */
+export function catchUpManifests() {
+	if (db.query<{ user_version: number }, []>('PRAGMA user_version').get()!.user_version >= 1)
+		return;
+	for (const { id } of db.query<{ id: string }, []>('SELECT id FROM documents').all())
+		noteManifest(id, filesOf(id));
+	db.run('PRAGMA user_version = 1');
+}
+
 /** A new document; `fill` puts its files in (an empty `main.typ` without it). */
 export function create(user: string, title: string, fill?: (d: Y.Doc, id: string) => void): string {
 	const id = crypto.randomUUID();
@@ -112,6 +134,7 @@ export function create(user: string, title: string, fill?: (d: Y.Doc, id: string
 			[id, user, title, all.find((f) => f.path === path)?.id ?? '', at, at]
 		);
 		store(id, 1, user, Y.encodeStateAsUpdate(doc));
+		noteManifest(id, all);
 	})();
 	doc.destroy();
 	searchLater(id);
@@ -140,12 +163,14 @@ export function append(
 		if (!l.change) return null;
 		const data: Uint8Array = l.change;
 		const seq = l.seq + 1;
+		const all = files(l.doc);
 		db.transaction(() => {
 			store(id, seq, user, data);
+			noteManifest(id, all);
 			db.run('UPDATE documents SET edited = ? WHERE id = ?', [now(), id]);
 		})();
 		l.seq = seq;
-		for (const f of files(l.doc)) if (f.blob) reclaimBlob(id, f.blob);
+		for (const f of all) if (f.blob) reclaimBlob(id, f.blob);
 		searchLater(id);
 		for (const fn of listeners.get(id) ?? []) fn({ seq, data, client });
 		return seq;
@@ -184,11 +209,14 @@ export type DocInfo = {
 	created: string;
 	edited: string;
 	deleted: string | null;
+	/** 1: it has a `typst.toml`. */
+	package: 0 | 1;
 	role: Role;
 };
 
 const REACHABLE = `SELECT d.id, d.title, d.owner, d.main, d.created, d.edited, d.deleted,
-	CASE WHEN d.owner = $user THEN 'owner' ELSE m.role END role, l.folder, p.at picture
+	CASE WHEN d.owner = $user THEN 'owner' ELSE m.role END role, l.folder, p.at picture,
+	EXISTS (SELECT 1 FROM manifests WHERE doc = d.id) package
 	FROM documents d LEFT JOIN members m ON m.doc = d.id AND m.user = $user
 	LEFT JOIN placed l ON l.doc = d.id AND l.user = $user LEFT JOIN pictures p ON p.doc = d.id
 	WHERE (d.owner = $user OR (m.role IS NOT NULL AND d.deleted IS NULL))`;
@@ -341,7 +369,10 @@ export function purge() {
 		waiting.delete(id);
 		forget(id);
 		db.transaction(() => {
-			for (const t of ['updates', 'snapshots', 'members', 'doc_blobs', 'fts', 'placed', 'pictures'])
+			for (const t of [
+				...['updates', 'snapshots', 'members', 'doc_blobs', 'fts', 'placed', 'pictures'],
+				'manifests'
+			])
 				db.run(`DELETE FROM ${t} WHERE doc = ?`, [id]);
 			db.run('DELETE FROM documents WHERE id = ?', [id]);
 		})();

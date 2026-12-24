@@ -1,7 +1,7 @@
 import type { Handle, ServerInit } from '@sveltejs/kit/hooks';
 import { userOf } from '#lib/server/access.ts';
 import { backup, cleanBlobs, db, now } from '#lib/server/db.ts';
-import { catchUpSearch, flushSearch, purge } from '#lib/server/docs.ts';
+import { catchUpManifests, catchUpSearch, flushSearch, purge } from '#lib/server/docs.ts';
 import { closeStreams } from '#lib/server/events.ts';
 import { tokenRoute } from '#lib/server/token.ts';
 
@@ -12,6 +12,7 @@ export const init: ServerInit = () => {
 		console.error('PROXY_SECRET is not set: nobody could be told apart. See README.md.');
 		process.exit(1);
 	}
+	catchUpManifests();
 	catchUpSearch();
 	for (const signal of ['SIGTERM', 'SIGINT'] as const)
 		process.on(signal, () => {
