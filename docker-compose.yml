@@ -8,6 +8,7 @@ services:
       PROXY_SECRET: ${PROXY_SECRET:?put PROXY_SECRET=<openssl rand -hex 32> into .env}
       AUTHELIA_URL: ${AUTHELIA_URL:-} # e.g. https://auth.example.com, for "Sign out"
       COMMONPLACE_URL: ${COMMONPLACE_URL:-} # e.g. https://commonplace.example.com, for the link to it
+      API_TOKEN: ${API_TOKEN:-} # for Commonplace's list and search of your documents (README)
     volumes:
       - ./data:/data # must be writable by uid 1000
     networks: [proxy]

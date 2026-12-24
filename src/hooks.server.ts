@@ -3,6 +3,7 @@ import { userOf } from '#lib/server/access.ts';
 import { backup, cleanBlobs, db, now } from '#lib/server/db.ts';
 import { catchUpSearch, flushSearch, purge } from '#lib/server/docs.ts';
 import { closeStreams } from '#lib/server/events.ts';
+import { tokenRoute } from '#lib/server/token.ts';
 
 const HOUR = 3_600_000;
 
@@ -39,6 +40,8 @@ export const handle: Handle = ({ event, resolve }) => {
 	const site = event.request.headers.get('sec-fetch-site');
 	if (!['GET', 'HEAD'].includes(event.request.method) && site && site !== 'same-origin')
 		return new Response('Forbidden', { status: 403 });
+	const byToken = tokenRoute(event.route.id, event.request);
+	if (byToken !== undefined) return byToken ?? resolve(event);
 	const user = userOf(event.request);
 	if (!user) return new Response('Unauthorized', { status: 401 });
 	event.locals.user = user;

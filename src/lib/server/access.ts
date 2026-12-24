@@ -7,11 +7,13 @@ import { db } from './db.ts';
 export type User = { name: string; display: string };
 export type Role = 'owner' | 'write' | 'read';
 
-function fromProxy(req: Request) {
-	const secret = Buffer.from(process.env.PROXY_SECRET ?? '');
-	const got = Buffer.from(req.headers.get('x-proxy-secret') ?? '');
-	return secret.length > 0 && got.length === secret.length && timingSafeEqual(got, secret);
+/** Is this the secret? Never while none is set. */
+export function same(sent: string | null | undefined, secret: string | undefined) {
+	const [a, b] = [Buffer.from(sent ?? ''), Buffer.from(secret ?? '')];
+	return b.length > 0 && a.length === b.length && timingSafeEqual(a, b);
 }
+const fromProxy = (req: Request) =>
+	same(req.headers.get('x-proxy-secret'), process.env.PROXY_SECRET);
 
 /** Headers arrive as single bytes; the proxy sends UTF-8. */
 function utf8(s: string) {

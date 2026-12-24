@@ -29,6 +29,7 @@ The first build takes a while: it compiles Typst. The container listens on port 
 | `PROXY_SECRET`    | – (required)    | Nginx Proxy Manager sends it as `X-Proxy-Secret`; every other request gets 401 |
 | `AUTHELIA_URL`    | unset           | Authelia's address; "Sign out" leads to its `/logout`. Unset: no "Sign out"    |
 | `COMMONPLACE_URL` | unset           | adds a link to Commonplace on the documents page                               |
+| `API_TOKEN`       | unset           | lets Commonplace list and search documents, see below; unset: it can't         |
 | `DATA_DIR`        | `/data`         | database, files, packages, fonts, backups                                      |
 | `PORT`            | `3000`          |                                                                                |
 | `TZ`              | the container's | backups are made after 3 o'clock                                               |
@@ -77,6 +78,16 @@ location ~ ^/api/doc/[^/]+/events$ {
 ```
 
 and `default_policy: deny`. Only then add the co-writer to the rule for Wolframe: `subject: ['user:<you>', 'user:<co-writer>']`. (Sharing documents isn't built yet; everybody has only their own.)
+
+### Documents in Commonplace
+
+Commonplace's module "Typst" shows your documents beside your projects and finds them in its search. Both containers have to be on the same Docker network (`proxy`): Commonplace asks `http://wolframe:3000` directly, past Authelia.
+
+```sh
+echo "API_TOKEN=$(openssl rand -hex 32)" >> .env && docker compose up -d
+```
+
+In Commonplace set `WOLFRAME_TOKEN` to the same value; its README names the other variables. The token can only read, but it reads the titles and the text of **everybody's** documents, so keep it like a password. A user is known here after opening Wolframe once.
 
 ### Data and backups
 

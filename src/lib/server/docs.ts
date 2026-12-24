@@ -257,8 +257,9 @@ const escape = (s: string) =>
 		.replaceAll('\u0001', '<mark>')
 		.replaceAll('\u0002', '</mark>');
 
-/** Documents that hold every word (as the start of a word), in the title or any file. */
-export function find(user: string, q: string): Hit[] {
+/** Documents that hold every word (as the start of a word), in the title or any file. The snippet is
+ *  plain text, U+0001 and U+0002 around each hit. */
+export function hits(user: string, q: string): Hit[] {
 	const words = (q.match(/[\p{L}\p{N}\p{M}]+/gu) ?? []).map((w) => `"${w}"*`);
 	if (!words.length) return [];
 	const holding = db.query<{ doc: string }, [string]>('SELECT doc FROM fts WHERE fts MATCH ?');
@@ -272,9 +273,13 @@ export function find(user: string, q: string): Hit[] {
 		.slice(0, 50)
 		.map((d) => {
 			const { path, snippet } = best.get(words.join(' OR '), d.id)!;
-			return { ...d, path, snippet: escape(snippet) };
+			return { ...d, path, snippet };
 		});
 }
+
+/** The same with the snippet as HTML. */
+export const find = (user: string, q: string): Hit[] =>
+	hits(user, q).map((h) => ({ ...h, snippet: escape(h.snippet) }));
 
 // ---- the document itself ----
 
