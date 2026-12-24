@@ -232,3 +232,13 @@ test('packages from before this round are found', async () => {
 	catchUpManifests();
 	expect(await lib('ann')).toBeNull(); // once
 });
+test('somebody else gets the name while a release is still being packed', async () => {
+	const [ann, eve] = [pack('ann'), pack('eve', 'sheet', '2.0.0')];
+	const slow = release('eve', eve, '2.0.0');
+	// what a faster release would have written, and a change that makes the check pass again
+	db.run('INSERT INTO packages (name, doc) VALUES (?, ?)', ['sheet', ann]);
+	put(eve, 'typst.toml', toml('other', '2.0.0'));
+	await refused(slow);
+	expect(db.query('SELECT doc FROM packages WHERE name = ?').get('sheet')).toEqual({ doc: ann });
+	expect(db.query('SELECT count(*) n FROM releases').get()).toEqual({ n: 0 });
+});

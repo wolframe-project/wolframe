@@ -62,3 +62,22 @@ test('names and versions that Typst takes', () => {
 		expect(of(TOML.replace('sheet', ok))).toMatchObject({ name: ok });
 	expect(of(TOML.replace('1.0.0', '0.10.123'))).toMatchObject({ version: '0.10.123' });
 });
+test('types that Typst refuses: a release with them could never be used', () => {
+	for (const bad of [
+		'authors = "Me"',
+		'authors = [1]',
+		'keywords = "a"',
+		'categories = 1',
+		'disciplines = "x"',
+		'exclude = "x"'
+	])
+		expect(fault(TOML + bad)).toBe(`${bad.split(' ')[0]} in typst.toml has to be a list of texts.`);
+	for (const bad of ['license = 3', 'homepage = []', 'repository = 1'])
+		expect(fault(TOML + bad)).toBe(`${bad.split(' ')[0]} in typst.toml has to be a text.`);
+	for (const bad of ['compiler = 14', 'compiler = "x"', 'compiler = "0.14.0.1"'])
+		expect(fault(TOML + bad)).toMatch(/^compiler in typst\.toml has to be a version/);
+	const t = `${TOML}[template]\npath = "t"\nentrypoint = "m.typ"\nthumbnail = 3`;
+	expect(fault(t, 't/m.typ')).toMatch(/^thumbnail/);
+	const good = `${TOML}authors = ["Me"]\nkeywords = []\nlicense = "MIT"\ncompiler = "0.14.0"\n[tool.x]\na = 1`;
+	expect(of(good)).toMatchObject({ name: 'sheet' });
+});

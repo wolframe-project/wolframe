@@ -145,7 +145,10 @@ export async function release(user: string, doc: string, version: string): Promi
 	const blob = writeBlob(await pack(packed(doc)));
 	return db.transaction(() => {
 		// packing took a moment: somebody else may have been faster
-		if (releaseOf(m.name, version) || taken(m.name, user, doc)) check();
+		if (releaseOf(m.name, version) || taken(m.name, user, doc)) {
+			check(); // says why, unless typst.toml has changed as well
+			throw new Refused(`Somebody else was faster with ${m.name} ${version}.`);
+		}
 		if (access(user, doc) !== 'owner') throw new Refused('Only the owner can release it.');
 		db.run('INSERT OR REPLACE INTO packages (name, doc) VALUES (?, ?)', [m.name, doc]);
 		db.run(

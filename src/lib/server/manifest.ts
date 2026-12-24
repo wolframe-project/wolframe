@@ -38,6 +38,29 @@ function broken(text: string, error: string): Fault {
 	return { fault: `typst.toml, line ${n}: ${error}` };
 }
 
+const texts = (v: unknown) => Array.isArray(v) && v.every((x) => typeof x === 'string');
+/** What Typst can't read (`PackageManifest` in typst-syntax): a release with it would be broken for
+ *  good, and its author wouldn't notice. */
+function unreadable(p: Table, template: Table | null, tool: unknown): string | null {
+	for (const key of ['authors', 'keywords', 'categories', 'disciplines', 'exclude'])
+		if (p[key] !== undefined && !texts(p[key]))
+			return `${key} in typst.toml has to be a list of texts.`;
+	for (const [key, v] of [
+		...['license', 'homepage', 'repository'].map((key) => [key, p[key]] as const),
+		['thumbnail', template?.thumbnail] as const
+	])
+		if (v !== undefined && typeof v !== 'string') return `${key} in typst.toml has to be a text.`;
+	const { compiler } = p;
+	if (
+		compiler !== undefined &&
+		!(typeof compiler === 'string' && /^\d{1,9}(\.\d{1,9}){0,2}$/.test(compiler))
+	)
+		return 'compiler in typst.toml has to be a version in quotes, like "0.14.0".';
+	if (tool !== undefined && !(table(tool) && Object.values(table(tool)!).every(table)))
+		return '[tool] in typst.toml can only hold tables, like [tool.name].';
+	return null;
+}
+
 /** Null if there is no `typst.toml`: not a package. */
 export function manifest(files: { path: string; text?: unknown }[]): Manifest | Fault | null {
 	const text = files.find((f) => f.path === 'typst.toml')?.text;
@@ -73,5 +96,7 @@ export function manifest(files: { path: string; text?: unknown }[]): Manifest | 
 				fault: `typst.toml names “${main}” as the template's entrypoint. There is no such file.`
 			};
 	}
+	const fault = unreadable(p, table(value!.template), value!.tool);
+	if (fault) return { fault };
 	return { name, version, entrypoint: tidy(entrypoint), description, template };
 }

@@ -755,6 +755,20 @@ await run([
 				return v.state.selection.main.head === '#let other = 1\n#let '.length;
 			});
 			equal(new URL(tab.url()).pathname + new URL(tab.url()).search, `/d/${pkg}`);
+			// only once: not again whenever a file is added
+			await file(tab, 'typst.toml').click();
+			await tab
+				.getByLabel('Upload files')
+				.setInputFiles({ name: 'dot.png', mimeType: 'image/png', buffer: PNG });
+			await file(tab, 'dot.png').waitFor();
+			await file(tab, 'typst.toml').click();
+			await tab.evaluate(() => {
+				const doc = (document.querySelector('[data-workspace]') as any).workspace.sync.doc;
+				const map = doc.getMap('files');
+				map.delete([...map.keys()].find((k: string) => map.get(k).get('path') === 'dot.png'));
+			});
+			await file(tab, 'dot.png').waitFor({ state: 'detached' });
+			ok((await source(tab)).includes('[package]'));
 			await tab.close();
 
 			// one that somebody else made, and released

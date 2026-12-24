@@ -31,11 +31,15 @@
 	$effect(() => {
 		if (ws?.sync.ready) untrack(() => ws!.start());
 	});
-	// a jump from a document that uses this one as a package
+	// a jump from a document that uses this one as a package; once: `replaceState` leaves `page.url`
+	// as it was
+	let landed: Workspace | undefined;
 	$effect(() => {
 		const q = page.url.searchParams;
 		const path = q.get('file');
-		if (!path || !ws?.compiler || !ws.files.some((f) => '/' + f.path === path)) return;
+		if (landed === ws || !path || !ws?.compiler || !ws.files.some((f) => '/' + f.path === path))
+			return;
+		landed = ws;
 		untrack(() => {
 			ws!.land(path, Number(q.get('at')) || 0, q.get('word') ?? '');
 			replaceState(page.url.pathname, {});
