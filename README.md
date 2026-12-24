@@ -24,6 +24,8 @@ docker compose up -d --build
 
 The first build takes a while: it compiles Typst. The container listens on port 3000 and is only reachable on the `proxy` network.
 
+A server with little memory (under about 4 GB free) may not manage that. `build/` has no native parts, so it can be made on another computer (`bun run core && bun run build`) and copied: the image is then only the last stage of the `Dockerfile` with `COPY build ./build`.
+
 | Env               | Default         | Meaning                                                                        |
 | ----------------- | --------------- | ------------------------------------------------------------------------------ |
 | `PROXY_SECRET`    | – (required)    | Nginx Proxy Manager sends it as `X-Proxy-Secret`; every other request gets 401 |
@@ -37,7 +39,7 @@ The first build takes a while: it compiles Typst. The container listens on port 
 
 ### Nginx Proxy Manager + Authelia
 
-1. In NPM add a proxy host `wolframe.example.com` → `wolframe`, port `3000`, with SSL and **HTTP/2 Support** switched on. Without HTTP/2 a browser opens only about six connections, every open document needs one of them, and with six tabs nothing is saved any more.
+1. In NPM add a proxy host `wolframe.example.com` → `wolframe`, port `3000`, with SSL and **HTTP/2 Support** switched on. Without HTTP/2 a browser opens only about six connections, every open document needs one of them, and with six tabs nothing is saved any more. Leave **Cache Assets** off: its rule for `.js`, `.png` and the like goes past Authelia.
 2. Add the Authelia snippets from the [Authelia NPM guide](https://www.authelia.com/integration/proxies/nginx-proxy-manager/) and put this in the host's **Advanced** tab:
 
 ```nginx
