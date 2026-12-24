@@ -3,6 +3,7 @@ import { Database } from 'bun:sqlite';
 import { join } from 'node:path';
 import * as Y from 'yjs';
 import { files } from '../src/lib/project.ts';
+import type { DocInfo } from '../src/lib/server/docs.ts';
 import { start, type Server } from './server.ts';
 
 let s: Server;
@@ -370,7 +371,6 @@ describe('documents', () => {
 describe('own packages', () => {
 	const TOML = (version: string) =>
 		`[package]\nname = "sheet"\nversion = "${version}"\nentrypoint = "lib.typ"\ndescription = "S"\n[template]\npath = "t"\nentrypoint = "start.typ"\n`;
-	const list = files;
 	const sheet = (version: string) => ({
 		'typst.toml': TOML(version),
 		'lib.typ': '#let x = 1',
@@ -435,11 +435,22 @@ describe('own packages', () => {
 		const made = await s.as('eve')('/api/doc', json({ title: 'New', template: 'sheet:1.0.0' }));
 		const { id: fresh } = (await made.json()) as { id: string };
 		const doc = await open('eve', fresh);
-		expect(list(doc).map((f) => f.path)).toEqual(['start.typ', 'sub/b.typ']);
+		expect(files(doc).map((f) => f.path)).toEqual(['start.typ', 'sub/b.typ']);
 		const meta = (await (await s.as('eve')(`/api/doc/${fresh}`)).json()) as { main: string };
-		expect(list(doc).find((f) => f.id === meta.main)!.path).toBe('start.typ');
+		expect(files(doc).find((f) => f.id === meta.main)!.path).toBe('start.typ');
 		for (const bad of ['sheet:9.0.0', 'nope:1.0.0', '../x', 7])
 			expect((await s.as('eve')('/api/doc', json({ template: bad }))).status).toBe(404);
+	});
+	test('a new package', async () => {
+		const made = await s.as('kim')('/api/doc', json({ package: 'plots', template: true }));
+		const { id } = (await made.json()) as { id: string };
+		const d = (await (await s.as('kim')(`/api/doc/${id}`)).json()) as DocInfo;
+		expect([d.title, d.package]).toEqual(['plots', 1]);
+		const all = files(await open('kim', id));
+		expect(all.find((f) => f.id === d.main)!.path).toBe('example.typ');
+		expect((await s.as('kim')('/packages/wolframe/plots-0.1.0.tar.gz')).status).toBe(200);
+		for (const bad of ['Plots', '', '../x', 7, null])
+			expect((await s.as('kim')('/api/doc', json({ package: bad }))).status).toBe(400);
 	});
 	test('names that could lead elsewhere', async () => {
 		for (const f of [

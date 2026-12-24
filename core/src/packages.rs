@@ -30,6 +30,11 @@ impl Packages {
         self.loaded.lock().unwrap().retain(|_, r| r.is_ok());
     }
 
+    /// Fetched again at its next use.
+    pub fn forget(&self, spec: &PackageSpec) {
+        self.loaded.lock().unwrap().remove(spec);
+    }
+
     /// Runs `f` with a file of a package, loading the package at its first use.
     pub fn with<T>(
         &self,

@@ -2,15 +2,31 @@
 import type { EditorView } from '@codemirror/view';
 import { tick } from 'svelte';
 import * as Y from 'yjs';
-import { api, LIBRARY } from './api.ts';
+import { toast } from 'svelte-sonner';
+import { api, attempt, LIBRARY } from './api.ts';
+import { withPackages } from './bundle.ts';
 import { openCore, type Compiler } from './core/client.svelte.ts';
 import type { Place } from './core/types.ts';
+import { nearest } from './package.ts';
 import { files, guessMain, type FileEntry } from './project.ts';
 import type { DocInfo } from './server/docs.ts';
+import type { OwnPackage, Status } from './server/own.ts';
 import { firstPage } from './picture.ts';
 import { holdOpen } from './signout.ts';
 import { openDoc, type Sync } from './sync.ts';
-import { zip } from './zip.ts';
+import { unzip, zip, type Packed } from './zip.ts';
+
+/** The files of an `@wolframe` package, null if it can't be had. */
+async function packageFiles(name: string, version: string): Promise<Packed[] | null> {
+	const url = `/packages/wolframe/${name}-${version}.zip`;
+	const r = await fetch(url, { redirect: 'manual' }).catch(() => null);
+	if (!r?.ok) return null;
+	const top = `${name}/${version}/`; // (and `wolframe/`, which `unzip` takes away)
+	return unzip(new Uint8Array(await r.arrayBuffer())).map((f) => ({
+		...f,
+		path: f.path.slice(top.length)
+	}));
+}
 
 export class Workspace {
 	readonly sync: Sync;
@@ -32,6 +48,11 @@ export class Workspace {
 		return this.files.find((f) => f.path === path)?.id ?? '';
 	});
 	file = $derived(this.files.find((f) => f.id === this.open));
+
+	/** It has a `typst.toml`: other documents can import it. */
+	isPackage = $derived(this.files.some((f) => f.path === 'typst.toml'));
+	/** What the server says about it as a package. */
+	pack = $state.raw<Status | null>(null);
 
 	readOnly = $derived.by(() => this.sync.role === 'read' || this.sync.status === 'refused');
 	/** The editor, and the text file it had last. */
@@ -67,6 +88,9 @@ export class Workspace {
 		const r = await fetch(`/api/doc/${this.sync.id}`, { redirect: 'manual' }).catch(() => null);
 		if (r?.ok) this.info = await r.json();
 	}
+	async loadPack() {
+		this.pack = await api<Status | null>('GET', `/api/doc/${this.sync.id}/package`);
+	}
 	blob = async (hash: string): Promise<Uint8Array | null> => {
 		const here = this.uploads.get(hash);
 		if (here) return here;
@@ -96,8 +120,9 @@ export class Workspace {
 		this.view?.focus();
 	}
 
-	/** All files as a ZIP, also those the server doesn't have yet. `missing`: couldn't be had. */
-	async zip(): Promise<{ bytes: Uint8Array<ArrayBuffer>; missing: string[] }> {
+	/** All files as a ZIP, also those the server doesn't have yet, and with `packages` the own ones it
+	 *  imports. `missing`: couldn't be had. */
+	async zip(packages: boolean): Promise<{ bytes: Uint8Array<ArrayBuffer>; missing: string[] }> {
 		const missing: string[] = [];
 		const all = await Promise.all(
 			files(this.sync.doc).map(async (f) => {
@@ -108,7 +133,14 @@ export class Workspace {
 				return bytes ? [{ path: f.path, bytes }] : [];
 			})
 		);
-		return { bytes: zip(all.flat()) as Uint8Array<ArrayBuffer>, missing };
+		let out: Packed[] = all.flat();
+		if (packages) {
+			const main = this.files.find((f) => f.id === this.main)?.path ?? 'main.typ';
+			const more = await withPackages(out, main, packageFiles);
+			out = more.files;
+			missing.push(...more.missing);
+		}
+		return { bytes: zip(out) as Uint8Array<ArrayBuffer>, missing };
 	}
 
 	/** The first page changed and isn't in the picture for the list of documents. */
@@ -138,12 +170,33 @@ export class Workspace {
 		return u;
 	}
 
-	/** Opens a place in a file; paths start with "/", as the compiler's do. */
-	goto(path: string, at: number) {
+	/** Opens a place in a file; paths start with "/", as the compiler's do, or with a package. `word` is
+	 *  what was clicked. */
+	goto(path: string, at: number, word = '') {
+		const own = /^@wolframe\/(.+?):(.+?)(\/.+)$/.exec(path);
+		if (own) return void this.#gotoPackage(own[1], own[2], own[3], at, word);
 		const f = this.files.find((f) => '/' + f.path === path);
 		if (!f) return;
 		this.open = f.id;
 		if (f.text) this.spot = { at };
+	}
+	/** The package's document, in a new tab. */
+	#gotoPackage(name: string, version: string, path: string, at: number, word: string) {
+		return attempt(async () => {
+			const all = await api<OwnPackage[]>('GET', '/api/packages/wolframe');
+			const mine = all.filter((p) => p.name === name && p.doc);
+			const doc = (mine.find((p) => p.version === version) ?? mine[0])?.doc;
+			if (!doc) return void toast(`You can use “${name}”, but not open its document`);
+			if (doc === this.sync.id) return this.land(path, at, word);
+			const to = new URLSearchParams({ file: path, at: String(at), word });
+			window.open(`/d/${doc}?${to}`, '_blank', 'noopener');
+		});
+	}
+	/** Opens a place that belongs to another version of the file: where the word is nearest to it,
+	 *  best where it is defined. */
+	land(path: string, at: number, word: string) {
+		const text = this.files.find((f) => '/' + f.path === path)?.text?.toString() ?? '';
+		this.goto(path, nearest(text, at, word));
 	}
 	/** Shows a place of the open file in the preview. */
 	async reveal(pos: number) {

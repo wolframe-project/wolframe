@@ -5,6 +5,7 @@
 	import Download from '@lucide/svelte/icons/download';
 	import FileText from '@lucide/svelte/icons/file-text';
 	import Lock from '@lucide/svelte/icons/lock';
+	import Package from '@lucide/svelte/icons/package';
 	import PanelLeft from '@lucide/svelte/icons/panel-left';
 	import PanelRight from '@lucide/svelte/icons/panel-right';
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
@@ -18,6 +19,7 @@
 	import AccountMenu from './AccountMenu.svelte';
 	import MoreMenu from './app/MoreMenu.svelte';
 	import RenameField from './app/RenameField.svelte';
+	import Release from './Release.svelte';
 	import Settings from './Settings.svelte';
 	import { Button } from './ui/button/index.ts';
 	import * as Menu from './ui/dropdown-menu/index.ts';
@@ -66,9 +68,25 @@
 		});
 	const zip = () =>
 		attempt(async () => {
-			const { bytes, missing } = await ws.zip();
+			const { bytes, missing } = await ws.zip(true);
 			download(`${fileName(title)}.zip`, bytes, 'application/zip');
 			if (missing.length) toast(`Not in the ZIP, they can't be loaded: ${missing.join(', ')}`);
+		});
+	// ---- as a package ----
+
+	let releasing = $state(false);
+	const known = $derived(ws.isPackage && ws.sync.role !== null);
+	// after every change, once it is on the server
+	$effect(() => {
+		if (!known || ws.compiler?.busy || ws.sync.status !== 'saved') return;
+		const t = setTimeout(() => ws.loadPack().catch(() => {}), 700);
+		return () => clearTimeout(t);
+	});
+	const last = $derived(ws.pack?.releases[0]?.version);
+	const release = () =>
+		attempt(async () => {
+			await ws.loadPack();
+			releasing = !!ws.pack;
 		});
 	const copy = () =>
 		attempt(async () => {
@@ -140,6 +158,17 @@
 	{:else if ws.sync.status === 'refused' && ws.sync.unsent}
 		<Button class="text-[13px]" onclick={keep}>Keep my changes…</Button>
 	{/if}
+	{#if known}
+		{#if last && ws.pack?.changed}
+			<span
+				class="mr-2 truncate text-muted-foreground max-lg:hidden"
+				title="Documents that import {last} keep the released version"
+			>
+				Your changes aren't in {last}
+			</span>
+		{/if}
+		<Button variant="outline" class="text-[13px]" onclick={release}><Package />Release…</Button>
+	{/if}
 	<Button variant="outline" class="text-[13px]" disabled={making} onclick={pdf}>
 		<Download />PDF
 	</Button>
@@ -158,3 +187,4 @@
 	</MoreMenu>
 </header>
 <Settings {ws} bind:open={settings} />
+<Release {ws} bind:open={releasing} />

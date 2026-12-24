@@ -41,10 +41,10 @@
 	async function draw() {
 		if (busy) return;
 		busy = true;
-		while (near && host.isConnected && hash !== drawn) {
+		while (near && host?.isConnected && hash !== drawn) {
 			const wanted = hash;
 			const svg = await compiler.svg(index);
-			if (!near || !host.isConnected) break;
+			if (!near || !host?.isConnected) break;
 			// a new worker has nothing yet: what is there stays, and is drawn with the next compile
 			if (svg === null) break;
 			const next = parse(svg);

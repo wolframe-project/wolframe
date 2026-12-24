@@ -2,7 +2,7 @@
 	import { mode } from 'mode-watcher';
 	import { untrack } from 'svelte';
 	import { toast } from 'svelte-sonner';
-	import { goto } from '$app/navigation';
+	import { goto, replaceState } from '$app/navigation';
 	import { page } from '$app/state';
 	import { api, attempt, download, fileName } from '#lib/api.ts';
 	import { choose } from '#lib/choice.svelte.ts';
@@ -30,6 +30,16 @@
 	});
 	$effect(() => {
 		if (ws?.sync.ready) untrack(() => ws!.start());
+	});
+	// a jump from a document that uses this one as a package
+	$effect(() => {
+		const q = page.url.searchParams;
+		const path = q.get('file');
+		if (!path || !ws?.compiler || !ws.files.some((f) => '/' + f.path === path)) return;
+		untrack(() => {
+			ws!.land(path, Number(q.get('at')) || 0, q.get('word') ?? '');
+			replaceState(page.url.pathname, {});
+		});
 	});
 	// the picture for the list of documents
 	$effect(() => {
@@ -66,7 +76,7 @@
 		if (!answer) return;
 		const title = w.info?.title ?? 'Untitled';
 		await attempt(async () => {
-			const { bytes, missing } = await w.zip();
+			const { bytes, missing } = await w.zip(answer === 'zip');
 			if (answer === 'zip') download(`${fileName(title)}.zip`, bytes, 'application/zip');
 			else {
 				const to = `/api/import?title=${encodeURIComponent(title)}`;

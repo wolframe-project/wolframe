@@ -315,5 +315,77 @@ await run([
 			await page.getByTitle('Fit width').click();
 			ok(Math.abs((await width()) - fit) < 1);
 		}
+	],
+	[
+		'a package from another document: its changes arrive, a release stays',
+		async (page, app, browser) => {
+			const name = `live-${browser.browserType().name()}`;
+			const toml = (v: string) =>
+				`[package]\nname = "${name}"\nversion = "${v}"\nentrypoint = "lib.typ"\n`;
+			const pkg = await app.doc({ 'typst.toml': toml('1.0.0'), 'lib.typ': '#let x = [One]' });
+			const id = await app.doc({
+				'main.typ': `#import "@wolframe/${name}:1.0.0": x\n#x`
+			});
+			await open(page, app, id);
+			const words = async (s: string, n = 1) =>
+				page.waitForFunction(
+					([s, n]) => {
+						const c = (document.querySelector('[data-workspace]') as any).workspace.compiler;
+						return s === 'ok'
+							? c.pages.length === n && !c.problems.length
+							: c.problems[0]?.message.includes(s);
+					},
+					[s, n] as const
+				);
+			await words('ok');
+			const other = await page.context().newPage();
+			await open(other, app, pkg);
+			const put = (path: string, text: string) =>
+				other.evaluate(
+					([path, text]) => {
+						const ws = (document.querySelector('[data-workspace]') as any).workspace;
+						const t = ws.files.find((f: any) => f.path === path).text;
+						t.delete(0, t.length);
+						t.insert(0, text);
+					},
+					[path, text]
+				);
+			await page.bringToFront();
+			await put('lib.typ', '#let x = [A#pagebreak()B]');
+			await words('ok', 2);
+			// with a mistake in it for a while
+			await put('lib.typ', '#let x = ');
+			await words('expected expression');
+			await put('lib.typ', '#let x = [A#pagebreak()B#pagebreak()C]');
+			await words('ok', 3);
+			// a version that comes later
+			await page.evaluate((name) => {
+				const t = (document.querySelector('[data-workspace]') as any).workspace.file.text;
+				const s = `"@wolframe/${name}:1.0.0"`;
+				const at = t.toString().indexOf(s) + s.length - 4;
+				t.delete(at, 1);
+				t.insert(at, '1');
+			}, name);
+			await words('not found or not released');
+			await put('typst.toml', toml('1.1.0'));
+			await words('ok', 3);
+			// released: nobody asks any more, and it stays
+			await other.evaluate(async () => {
+				const ws = (document.querySelector('[data-workspace]') as any).workspace;
+				while (ws.sync.status !== 'saved') await new Promise((r) => setTimeout(r, 20));
+			});
+			const r = await app.as(`/api/doc/${pkg}/release`, {
+				method: 'POST',
+				body: '{"version":"1.1.0"}'
+			});
+			equal(r.status, 200);
+			await page.waitForTimeout(4000);
+			let asked = 0;
+			page.on('request', (r) => r.url().includes('/packages/') && asked++);
+			await put('lib.typ', '#let x = [One]');
+			await page.waitForTimeout(4000);
+			await words('ok', 3);
+			equal(asked, 0);
+		}
 	]
 ]);

@@ -1,6 +1,6 @@
 import { error } from '@sveltejs/kit';
+import { NAME, VERSION } from '#lib/package.ts';
 import { cachedFile, FOREVER } from '#lib/server/http.ts';
-import { NAME, VERSION } from '#lib/server/manifest.ts';
 import { archive } from '#lib/server/own.ts';
 import { packageFile } from '#lib/server/packages.ts';
 import { zip } from '#lib/zip.ts';

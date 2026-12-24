@@ -9,7 +9,14 @@ export type Diagnostic = {
 	from: number;
 	to: number;
 };
-export type Compiled = { ok: boolean; pages: PageInfo[]; diagnostics: Diagnostic[] };
+export type Compiled = {
+	ok: boolean;
+	pages: PageInfo[];
+	diagnostics: Diagnostic[];
+	/** Our own packages that can change (added by the worker): by "@wolframe/name:1.0.0" what the
+	 *  server called this state of them, null = not there. Released ones aren't in it. */
+	live: Record<string, string | null>;
+};
 export type Completion = {
 	kind: string;
 	label: string;

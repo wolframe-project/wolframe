@@ -1,6 +1,6 @@
 # Wolframe
 
-Typst editor: SvelteKit (client-side only) + Bun + SQLite, Typst as WASM in a worker, Yjs for the text. Design and plans are in `docs/superpowers/`, the approved look in `docs/design-round-1.md` and `docs/design-round-2.md`.
+Typst editor: SvelteKit (client-side only) + Bun + SQLite, Typst as WASM in a worker, Yjs for the text. Design and plans are in `docs/superpowers/`, the approved look in `docs/design-round-1.md` to `docs/design-round-3.md`.
 
 Run everything through `nix develop -c …`. Only bun, all dependencies are devDependencies (the build bundles them). Checks are listed in `README.md`.
 
@@ -9,6 +9,7 @@ Run everything through `nix develop -c …`. Only bun, all dependencies are devD
 - **New or changed screens, dialogs and states go into the design artifact first and need Markus's OK** (`docs/design-round-1.md`).
 - Every document route calls `need()` or `access()` (`server/access.ts`), nothing else decides who may do what. No access and no such document give the same 404. The routes for Commonplace (`server/token.ts`) check only their token, show only what the named user can open, and only read.
 - `updates` is append-only. Nothing deletes from it except the purge of the trash after 30 days.
+- A release (`releases`) is never changed or deleted, and outlives its document. Only `src/lib/server/own.ts` decides who gets which package; not there, not released and not yours give the same 404.
 - Changes of the database or of the shape of a document go into `MIGRATIONS.md`.
 - Tests, dev servers and builds get a scratch `DATA_DIR`.
 - Firefox first, then Chrome: every browser test runs in both.
@@ -17,6 +18,7 @@ Run everything through `nix develop -c …`. Only bun, all dependencies are devD
 
 - `core/`: Rust. `src/lib.rs` is the compiler, `wasm.rs` its JavaScript side. Paths start with `/`, positions are UTF-16.
 - `src/lib/project.ts`: the shape of a document (files by id, `path` and `text` or `blob`), for browser and server.
+- `src/lib/package.ts`: what both sides know about own packages; `server/manifest.ts` reads `typst.toml`, `server/own.ts` finds and releases them.
 - `src/lib/sync.ts`: keeps browser, IndexedDB and server equal. `src/lib/server/docs.ts` is the other side.
 - `src/lib/core/client.svelte.ts`: keeps the worker equal to the `Y.Doc`, one compile at a time.
 - `src/lib/workspace.svelte.ts`: one open document; the components in `src/lib/components` work on it.
@@ -28,6 +30,7 @@ Run everything through `nix develop -c …`. Only bun, all dependencies are devD
 - SvelteKit answers 403 to POST, PUT, PATCH and DELETE without a `content-type`: use `api()` from `src/lib/api.ts`.
 - `Y.UndoManager` for the editor needs `trackedOrigins: new Set()`, or it also undoes what others typed.
 - A compile that changes no page hardly ages Typst's cache (`QUIET` in `core/src/lib.rs`), or the next letter lays out everything again. A replacement must reach the core as one edit for the same reason.
+- A package that isn't released is the document as it is now: the answer has the header `x-working-copy`, and open documents ask for it every 3 seconds (`#lookNow` in `client.svelte.ts`).
 - Pages are changed in place (`src/lib/patch.ts`): replacing them froze Firefox for half a second.
 - Leaving a page: Chromium ends the event stream first and throws away IndexedDB's last writes. `Sync.leaving` therefore sends without asking and also writes to `localStorage`.
 - The content security policy is in `vite.config.ts`; the browser tests fail when it blocks something.

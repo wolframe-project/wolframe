@@ -23,7 +23,7 @@ Commonplace is single-user: whoever passes Authelia can reach mail, calendar and
 - Fresh start in the Wolframe repo on Commonplace's stack; Monaco, Postgres, Drizzle and better-auth go
 - A document is one item containing its files, and is the unit of sharing
 - Everyone Authelia lets in may create documents; the admin's only extra right is the archive download
-- The namespace is one for the whole server and can be changed (`PACKAGE_NAMESPACE`, default `wolframe`)
+- The namespace is one for the whole server: `wolframe`
 - "Release" freezes a package version and offers it to everyone signed in; before that, only people the package is shared with can use it
 
 **Not goals**: public links, accounts or passwords of its own, comments and suggestions, a visual (WYSIWYG) editor, Git sync, an iPad app.
@@ -79,7 +79,8 @@ SQLite tables:
 - `snapshots(doc, seq, at, data)`: made when a document has been idle; a cache, never a reason to delete updates
 - `members(doc, user, role)`: role is `write` or `read`
 - `packages(name, doc)`: a name belongs to a document from its first release
-- `releases(name, version, by, at, blob)`, unique by name and version; outlives its document
+- `releases(name, version, by, at, blob, doc, seq, data, digest)`, unique by name and version; outlives its document
+- `manifests(doc, name, version, data)`: what `typst.toml` says, written with every change
 - `users(name, display, seen)`: filled from Authelia's headers, no credentials
 - `fts`: the plain text, for the search
 
@@ -112,10 +113,12 @@ Pictures, fonts and PDFs are blobs by content hash in `DATA_DIR/blobs`. The nigh
 ### Packages
 
 - `@preview/…`: the server downloads a package once from Typst Universe, keeps it in `DATA_DIR/packages` and serves it. Its index feeds the completion.
-- `@wolframe/name:1.0.0`: a document with a `typst.toml` is a package. The name is taken from there. The owner's first release reserves it on the server; nobody else can release under it.
+- `@wolframe/name:1.0.0`: a document with a `typst.toml` is a package. The name is taken from there. The owner's first release reserves it for this document; no other one can release under it. Once the document is deleted for good, whoever made the last release can go on with the name from another one.
 - **Working copy**: a version that isn't released yet resolves to the live files, for people who can open the package document. For anyone else the error is "not found or not released", the same as for a name that doesn't exist. The sharing dialog warns when a document imports such a package.
 - **Release**: stores a frozen copy, usable by everyone signed in. From then on that version always means the frozen copy, also for its owner; the editor suggests raising the version. Releases stay when their document is deleted.
-- **Outside Wolframe**: a package can be downloaded as a folder for Typst's local package directory (`typst/packages/wolframe/<name>/<version>`), so `@wolframe/…` imports also compile with the Typst CLI.
+- **Outside Wolframe**: a package can be downloaded as a folder for Typst's local package directory (`typst/packages/wolframe/<name>/<version>`), so `@wolframe/…` imports also compile with the Typst CLI. The ZIP of a document brings the packages it imports in `typst-packages/`.
+- **Changes arrive**: a document that imports a working copy, or a package that isn't there, asks every 3 seconds while it is visible.
+- **Templates**: a new document can start from the folder that `[template]` names.
 
 ### Screen
 

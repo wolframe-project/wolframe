@@ -56,6 +56,10 @@ impl WasmCore {
     pub fn retry_packages(&mut self) {
         self.0.retry_packages();
     }
+    #[wasm_bindgen(js_name = forgetPackage)]
+    pub fn forget_package(&mut self, spec: &str) {
+        self.0.forget_package(spec);
+    }
     pub fn text(&self, path: &str) -> Option<String> {
         self.0.text(path)
     }

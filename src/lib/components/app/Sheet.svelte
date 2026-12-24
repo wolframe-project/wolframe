@@ -7,12 +7,14 @@
 		open,
 		title,
 		close,
+		wide = false,
 		children,
 		buttons
 	}: {
 		open: boolean;
 		title: string;
 		close: () => void;
+		wide?: boolean;
 		children: Snippet;
 		buttons: Snippet;
 	} = $props();
@@ -22,7 +24,7 @@
 	<Dialog.Content
 		showCloseButton={false}
 		aria-describedby={undefined}
-		class="block rounded-[14px] p-5 text-[13px] sm:max-w-[440px]"
+		class={['block rounded-[14px] p-5 text-[13px]', wide ? 'sm:max-w-[680px]' : 'sm:max-w-[440px]']}
 	>
 		<Dialog.Title class="text-[15px] leading-5 font-semibold wrap-anywhere">{title}</Dialog.Title>
 		{@render children()}

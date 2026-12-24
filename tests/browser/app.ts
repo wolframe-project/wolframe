@@ -631,5 +631,159 @@ await run([
 			await page.getByText("This document doesn't exist, or you have no access to it").waitFor();
 			await page.waitForURL(`${app.url}/`);
 		}
+	],
+	[
+		'own packages: new, imported, released, raised, a template, the ZIP',
+		async (page, app) => {
+			const name = `pkg-${page.context().browser()!.browserType().name()}`;
+			await page.goto(app.url);
+			await button(page, 'New').click();
+			await item(page, 'New package…').click();
+			await page.getByLabel('Name', { exact: true }).fill('Übungs Blatt');
+			await page.getByText('Only small letters, digits').waitFor();
+			equal(await button(page, 'Create').isDisabled(), true);
+			await page.getByLabel('Name', { exact: true }).fill(name);
+			await page.getByText(`Imported as @wolframe/${name}:0.1.0`).waitFor();
+			await button(page, 'Create').click();
+			await page.waitForURL('**/d/*');
+			await settled(page);
+			deepEqual(await problems(page), []);
+			deepEqual(await paths(page), ['example.typ', 'lib.typ', 'template/main.typ', 'typst.toml']);
+			const pkg = idOf(page);
+
+			// released for the first time
+			await button(page, 'Release…').click();
+			await dialog(page).getByText(`#import "@wolframe/${name}:0.1.0": *`).waitFor();
+			await button(page, 'Release 0.1.0').click();
+			await dialog(page).getByText('Nothing has changed since then.').waitFor();
+			await button(page, 'Done').click();
+
+			// changed since
+			await file(page, 'lib.typ').click();
+			await write(page, '\n#let more = 1');
+			await page.getByText("Your changes aren't in 0.1.0").waitFor();
+			await button(page, 'Release…').click();
+			await dialog(page).getByText('0.2.0').click();
+			await button(page, 'Release 0.2.0').click();
+			await dialog(page).getByText('Nothing has changed since then.').waitFor();
+			equal(
+				await dialog(page)
+					.getByLabel(/^Download \d/)
+					.count(),
+				2
+			);
+			await button(page, 'Done').click();
+			const now = await stored(app, pkg);
+			ok(now['typst.toml'].includes('version = "0.2.0"'));
+			ok(now['template/main.typ'].includes(`"@wolframe/${name}:0.2.0"`));
+
+			// only the number; then a mistake in typst.toml
+			await write(page, '\n#let most = 2');
+			await page.getByText("Your changes aren't in 0.2.0").waitFor();
+			await button(page, 'Release…').click();
+			await button(page, 'Only change the number').click();
+			await settled(page);
+			await button(page, 'Release…').click();
+			await button(page, 'Release 0.2.1').waitFor();
+			await button(page, 'Cancel').click();
+			await file(page, 'typst.toml').click();
+			await write(page, 'x y');
+			await settled(page);
+			await button(page, 'Release…').click();
+			await dialog(page)
+				.getByText(/^typst\.toml, line \d+:/)
+				.waitFor();
+			equal(await button(page, 'Release', true).isDisabled(), true);
+			await button(page, 'Open typst.toml').click();
+			await page.keyboard.press('Escape');
+
+			// a document from its template
+			await page.goto(app.url);
+			ok((await tile(page, name).textContent())!.includes('Package · '));
+			await button(page, 'New').click();
+			await item(page, 'From a template…').click();
+			await dialog(page).getByText(`${name} 0.2.0`).click();
+			await button(page, 'Create').click();
+			await page.waitForURL('**/d/*');
+			await settled(page);
+			deepEqual(await problems(page), []);
+			deepEqual(await paths(page), ['main.typ']);
+			equal(await button(page, 'Release…').count(), 0);
+
+			const { unzip } = await import('../../src/lib/zip.ts');
+			await button(page, 'More').click();
+			const z = await downloaded(page, () => item(page, 'Download as ZIP').click());
+			const inside = unzip(new Uint8Array(z.bytes)).map((f) => f.path);
+			ok(inside.includes(`typst-packages/wolframe/${name}/0.2.0/lib.typ`), inside.join());
+			ok(inside.includes('typst-packages/README.txt'));
+		}
+	],
+	[
+		'own packages: completed first, and Ctrl+click opens them',
+		async (page, app) => {
+			const name = `jump-${page.context().browser()!.browserType().name()}`;
+			const files = {
+				'typst.toml': `[package]\nname = "${name}"\nversion = "1.0.0"\nentrypoint = "lib.typ"\ndescription = "Boxes"`,
+				'lib.typ': '#let other = 1\n#let thing = [Thing]\n'
+			};
+			const pkg = await app.doc(files);
+			await open(page, app, await app.doc({ 'main.typ': '' }));
+			await write(page, `#import "@${name}`);
+			const li = page.locator('.cm-tooltip-autocomplete li').first();
+			await li.getByText(`@wolframe/${name}:1.0.0`).waitFor();
+			ok((await li.textContent())!.includes('Not released · Boxes'));
+			await page.waitForTimeout(100);
+			await li.click();
+			await page.keyboard.press('End');
+			await page.keyboard.type(': thing');
+			await page.keyboard.press('Enter');
+			await page.keyboard.type('#thing');
+			await page.keyboard.press('Escape');
+			await settled(page);
+			deepEqual(await problems(page), []);
+			const word = page
+				.locator('.cm-line', { hasText: /^#thing/ })
+				.locator('span')
+				.last();
+			const [tab] = await Promise.all([
+				page.context().waitForEvent('page'),
+				word.click({ modifiers: [mod] })
+			]);
+			await settled(tab);
+			await tab.waitForFunction(() => {
+				const v = (document.querySelector('.cm-content') as any).cmTile.view;
+				return v.state.selection.main.head === '#let other = 1\n#let '.length;
+			});
+			equal(new URL(tab.url()).pathname + new URL(tab.url()).search, `/d/${pkg}`);
+			await tab.close();
+
+			// one that somebody else made, and released
+			const theirs = app.server.as('eve');
+			const { zip } = await import('../../src/lib/zip.ts');
+			const bytes = zip(
+				Object.entries(files).map(([path, t]) => ({
+					path,
+					bytes: new TextEncoder().encode(t.replaceAll(name, `eve-${name}`))
+				}))
+			);
+			const made = await theirs('/api/import?title=E', {
+				method: 'POST',
+				body: bytes as Uint8Array<ArrayBuffer>,
+				headers: { 'content-type': 'application/octet-stream' }
+			});
+			const { id } = (await made.json()) as { id: string };
+			const r = await theirs(`/api/doc/${id}/release`, {
+				method: 'POST',
+				body: '{"version":"1.0.0"}'
+			});
+			equal(r.status, 200);
+			await open(
+				page,
+				app,
+				await app.doc({ 'main.typ': `#import "@wolframe/eve-${name}:1.0.0": thing\n#thing` })
+			);
+			await word.click({ modifiers: [mod] });
+			await page.getByText(`You can use “eve-${name}”, but not open its document`).waitFor();
+		}
 	]
 ]);

@@ -1,4 +1,6 @@
 // What a document says about itself as a package: `typst.toml` at its top.
+import { isName, VERSION } from '#lib/package.ts';
+
 export type Manifest = {
 	name: string;
 	version: string;
@@ -9,10 +11,7 @@ export type Manifest = {
 };
 export type Fault = { fault: string };
 
-export const NAME = '[a-z][a-z0-9_-]{0,63}';
-/** As Typst writes them, so that every version has one address. */
-export const VERSION = String.raw`(?:0|[1-9]\d{0,8})(?:\.(?:0|[1-9]\d{0,8})){2}`;
-const whole = (part: string) => new RegExp(`^${part}$`);
+const WHOLE = new RegExp(`^${VERSION}$`);
 
 type Table = Record<string, unknown>;
 const table = (v: unknown): Table | null =>
@@ -50,11 +49,11 @@ export function manifest(files: { path: string; text?: unknown }[]): Manifest | 
 	for (const key of ['name', 'version', 'entrypoint'])
 		if (p[key] === undefined) return { fault: `typst.toml has no ${key}.` };
 	const { name, version, entrypoint, description = '' } = p;
-	if (typeof name !== 'string' || !whole(NAME).test(name))
+	if (typeof name !== 'string' || !isName(name))
 		return {
 			fault: `The name “${name}” can't be used: only small letters, digits, - and _, starting with a letter.`
 		};
-	if (typeof version !== 'string' || !whole(VERSION).test(version))
+	if (typeof version !== 'string' || !WHOLE.test(version))
 		return { fault: `The version “${version}” has to be three numbers in quotes, like "1.0.0".` };
 	const there = (path: string) => files.some((f) => f.path === path);
 	if (typeof entrypoint !== 'string' || !there(tidy(entrypoint)))

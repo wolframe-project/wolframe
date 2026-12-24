@@ -20,8 +20,22 @@ import type { Ops, Reply } from './worker.ts';
 const FONT = /\.(ttf|otf|ttc|otc)$/i;
 const CRASHES = 3;
 const MINUTE = 60_000;
+/** How often to ask whether a package that isn't released has changed. */
+const ASK = 3000;
 
 type Known = { path: string; text?: Y.Text; blob?: string };
+
+/** What the server calls the package's state now: null = not there, undefined = no answer. A
+ *  release has none, which is a change as well: it is fetched once more, and then kept. */
+async function stateOf(spec: string): Promise<string | null | undefined> {
+	const [, name, version] = /^@wolframe\/(.+):(.+)$/.exec(spec)!;
+	const r = await fetch(`/packages/wolframe/${name}-${version}.tar.gz`, {
+		method: 'HEAD',
+		redirect: 'manual'
+	}).catch(() => null);
+	if (r?.ok) return r.headers.get('x-working-copy') ?? 'released';
+	return r?.status === 404 ? null : undefined;
+}
 
 export class Compiler {
 	/** Of the last text that compiled. */
@@ -48,6 +62,10 @@ export class Compiler {
 	#loading = new Map<string, Promise<void>>();
 	#loaded = new Map<string, Uint8Array>();
 	#retry: ReturnType<typeof setTimeout> | undefined;
+	/** See `Compiled.live`. */
+	#live: Compiled['live'] = {};
+	#look: ReturnType<typeof setTimeout> | undefined;
+	#looking = false;
 	#waiting: (() => void)[] = [];
 	#closed = false;
 	#stopWatching: () => void;
@@ -59,6 +77,7 @@ export class Compiler {
 	) {
 		this.#start();
 		this.#map.observeDeep(this.#onChange);
+		document.addEventListener('visibilitychange', this.#onVisible);
 		this.#stopWatching = $effect.root(() => {
 			$effect(() => {
 				main();
@@ -79,6 +98,7 @@ export class Compiler {
 		this.#fonts.clear();
 		this.#main = '';
 		this.#compiling = this.#compiled = false;
+		this.#live = {};
 		const w = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
 		this.#worker = w;
 		w.addEventListener('message', ({ data }: MessageEvent<Reply>) => {
@@ -264,7 +284,9 @@ export class Compiler {
 			if (!this.#worker || this.#closed) return;
 			this.#compiled = true;
 			if (r.error === undefined) {
-				const { ok, pages, diagnostics } = r.value as Compiled;
+				const { ok, pages, diagnostics, live } = r.value as Compiled;
+				this.#live = live;
+				this.#lookLater();
 				if (ok) this.pages = pages;
 				// (their places are those of an older text otherwise)
 				if (version === this.#version) this.problems = diagnostics;
@@ -274,6 +296,39 @@ export class Compiler {
 			this.busy = false;
 			this.#rest();
 		});
+	}
+
+	// ---- packages that can change ----
+
+	#onVisible = () => {
+		if (!document.hidden) void this.#lookNow();
+	};
+	/** Only while there are any and somebody can see it. */
+	#lookLater() {
+		clearTimeout(this.#look);
+		if (this.#closed || document.hidden || !Object.keys(this.#live).length) return;
+		this.#look = setTimeout(() => this.#lookNow(), ASK);
+	}
+	async #lookNow() {
+		if (this.#looking || this.#closed) return;
+		this.#looking = true;
+		const known = this.#live;
+		const now = await Promise.all(
+			Object.keys(known).map(async (spec) => [spec, await stateOf(spec)] as const)
+		);
+		this.#looking = false;
+		if (this.#closed) return;
+		// (compiled meanwhile: these may be old answers, the next ones aren't)
+		const changed = now.filter(
+			([spec, state]) =>
+				state !== undefined &&
+				spec in this.#live &&
+				this.#live[spec] === known[spec] &&
+				state !== known[spec]
+		);
+		for (const [spec] of changed) this.#post('forgetPackage', [spec]);
+		if (changed.length) this.#changed();
+		this.#lookLater();
 	}
 
 	// ---- questions ----
@@ -315,6 +370,8 @@ export class Compiler {
 		this.#closed = true;
 		this.#stopWatching();
 		this.#map.unobserveDeep(this.#onChange);
+		document.removeEventListener('visibilitychange', this.#onVisible);
+		clearTimeout(this.#look);
 		clearTimeout(this.#retry);
 		this.#stop();
 		this.#rest();

@@ -9,6 +9,8 @@
 	import Folder from '@lucide/svelte/icons/folder';
 	import FolderInput from '@lucide/svelte/icons/folder-input';
 	import FolderPlus from '@lucide/svelte/icons/folder-plus';
+	import LayoutTemplate from '@lucide/svelte/icons/layout-template';
+	import Package from '@lucide/svelte/icons/package';
 	import Pencil from '@lucide/svelte/icons/pencil';
 	import Plus from '@lucide/svelte/icons/plus';
 	import Search from '@lucide/svelte/icons/search';
@@ -19,7 +21,8 @@
 	import { choose, say } from '#lib/choice.svelte.ts';
 	import { Library } from '#lib/library.svelte.ts';
 	import { prefs, remember } from '#lib/prefs.svelte.ts';
-	import type { Hit } from '#lib/server/docs.ts';
+	import type { DocInfo, Hit } from '#lib/server/docs.ts';
+	import type { OwnPackage } from '#lib/server/own.ts';
 	import type { Folder as FolderInfo } from '#lib/server/folders.ts';
 	import { sendLeft } from '#lib/sync.ts';
 	import { goneOn, when } from '#lib/when.ts';
@@ -28,7 +31,9 @@
 	import RenameField from './app/RenameField.svelte';
 	import Thumb from './app/Thumb.svelte';
 	import CopyOf from './CopyOf.svelte';
+	import FromTemplate from './FromTemplate.svelte';
 	import MoveTo, { type Moved } from './MoveTo.svelte';
+	import NewPackage from './NewPackage.svelte';
 	import { Button } from './ui/button/index.ts';
 	import * as Menu from './ui/dropdown-menu/index.ts';
 
@@ -115,10 +120,17 @@
 
 	// ---- new ones ----
 
-	const blank = () =>
+	let packaging = $state(false);
+	let templates = $state.raw<OwnPackage[] | null>(null);
+	const make = (what: { package?: string; template?: string | boolean } = {}) =>
 		attempt(async () => {
-			const { id } = await api<{ id: string }>('POST', '/api/doc', { folder: here });
+			const { id } = await api<{ id: string }>('POST', '/api/doc', { ...what, folder: here });
 			await goto(`/d/${id}`);
+		});
+	const blank = () => make();
+	const fromTemplate = () =>
+		attempt(async () => {
+			templates = await api<OwnPackage[]>('GET', '/api/packages/wolframe');
 		});
 	const copyOf = (id: string) =>
 		attempt(async () => {
@@ -220,6 +232,12 @@
 	const crumb = 'rounded-md px-1 -mx-1 font-medium text-muted-foreground hover:text-foreground';
 </script>
 
+{#snippet mark(d: DocInfo)}
+	{#if d.package}
+		<Package class="-mt-0.5 mr-1.25 inline size-3.25 text-muted-foreground" />
+	{/if}
+{/snippet}
+
 <svelte:window
 	onfocus={() => lib.load()}
 	ondragover={(e) => {
@@ -262,9 +280,11 @@
 			onCloseAutoFocus={(e) => renaming && e.preventDefault()}
 		>
 			<Menu.Item onSelect={blank}><FileText />Blank document</Menu.Item>
+			<Menu.Item onSelect={fromTemplate}><LayoutTemplate />From a template…</Menu.Item>
 			<Menu.Item onSelect={() => (copying = true)}><Copy />Copy of a document…</Menu.Item>
 			<Menu.Item onSelect={() => zipInput.click()}><Archive />Import a ZIP…</Menu.Item>
 			<Menu.Separator />
+			<Menu.Item onSelect={() => (packaging = true)}><Package />New package…</Menu.Item>
 			<Menu.Item onSelect={newFolder}><FolderPlus />New folder</Menu.Item>
 		</Menu.Content>
 	</Menu.Root>
@@ -344,7 +364,7 @@
 								<a href="/d/{d.id}" class="card block">
 									<Thumb doc={d} narrow class="h-37.5 rounded-t-[9px]" />
 									<span class="block px-2.75 pt-2.25 pb-2.5">
-										<b class="block truncate text-[13px] font-medium">{d.title}</b>
+										<b class="block truncate text-[13px] font-medium">{@render mark(d)}{d.title}</b>
 										<span class="mt-px flex gap-2 text-xs text-muted-foreground">
 											<span class="flex-1 truncate">{lib.nameOf(d.folder)}</span>{when(d.edited)}
 										</span>
@@ -486,10 +506,12 @@
 											}}
 										/>
 									{:else}
-										<b class="block truncate text-[13px] font-medium" title={d.title}>{d.title}</b>
+										<b class="block truncate text-[13px] font-medium" title={d.title}>
+											{@render mark(d)}{d.title}
+										</b>
 									{/if}
 									<span class="mt-px block text-xs text-muted-foreground">
-										{inTrash ? goneOn(d.deleted!) : when(d.edited)}
+										{d.package ? 'Package · ' : ''}{inTrash ? goneOn(d.deleted!) : when(d.edited)}
 									</span>
 								</span>
 							{/snippet}
@@ -561,6 +583,17 @@
 	<div class="tip" style="left: {tip.x + 14}px; top: {tip.y + 18}px">{tip.text}</div>
 {/if}
 <MoveTo {lib} what={moving} {move} close={() => (moving = null)} />
+<NewPackage
+	open={packaging}
+	create={(name, template) => make({ package: name, template })}
+	close={() => (packaging = false)}
+/>
+<FromTemplate
+	packages={templates}
+	create={(template) => make({ template })}
+	newPackage={() => (packaging = true)}
+	close={() => (templates = null)}
+/>
 <CopyOf {lib} open={copying} create={copyOf} close={() => (copying = false)} />
 
 <style>

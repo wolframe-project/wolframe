@@ -91,6 +91,14 @@ fn path_of(id: FileId) -> String {
     }
 }
 
+/// Our server doesn't tell "not released" from "doesn't exist", so the message names both.
+fn message(typst: &str) -> String {
+    typst
+        .strip_prefix("package not found (searched for @wolframe/")
+        .and_then(|rest| rest.strip_suffix(')'))
+        .map_or_else(|| typst.into(), |p| format!("@wolframe/{p} is not found or not released"))
+}
+
 impl Core {
     pub fn new(fetch: Fetch) -> Self {
         Self {
@@ -144,6 +152,13 @@ impl Core {
     /// Packages that couldn't be fetched are asked for again at the next compile.
     pub fn retry_packages(&mut self) {
         self.packages.forget_failed();
+    }
+
+    /// The package ("@wolframe/name:1.0.0") has changed: fetched again at the next compile.
+    pub fn forget_package(&mut self, spec: &str) {
+        if let Ok(spec) = spec.parse() {
+            self.packages.forget(&spec);
+        }
     }
 
     pub fn text(&self, path: &str) -> Option<String> {
@@ -220,7 +235,7 @@ impl Core {
                 Severity::Error => "error",
                 Severity::Warning => "warning",
             },
-            message: d.message.to_string(),
+            message: message(&d.message),
             hints: d.hints.iter().map(|h| h.v.to_string()).collect(),
             path: span.id().map(path_of),
             from: range.as_ref().map_or(0, |r| r.start),

@@ -24,6 +24,7 @@ import {
 } from '@codemirror/view';
 import type { Compiler } from '../core/client.svelte.ts';
 import type { Diagnostic } from '../core/types.ts';
+import type { OwnPackage } from '../server/own.ts';
 
 /** Marks set from outside, which move along with the text until the next ones come. */
 function marks() {
@@ -98,6 +99,11 @@ export function showProblems(view: EditorView, path: string, all: Diagnostic[]) 
 // ---- completion ----
 
 type Package = { name: string; version: string; description: string };
+/** Our own can appear and change at any time: asked for whenever a list opens. */
+const ownPackages = (): Promise<OwnPackage[]> =>
+	fetch('/api/packages/wolframe', { redirect: 'manual' })
+		.then((r) => (r.ok ? r.json() : []))
+		.catch(() => []);
 let packages: Promise<Package[]> | null = null;
 const allPackages = () =>
 	(packages ??= fetch('/api/packages')
@@ -112,17 +118,28 @@ const TYPES: Record<string, string> = { func: 'function', constant: 'constant', 
 const complete =
 	(compiler: Compiler, path: string) =>
 	async (cx: CompletionContext): Promise<CompletionResult | null> => {
-		const pkg = cx.matchBefore(/"@preview\/?[\w-]*/) ?? cx.matchBefore(/"@[a-z]*/);
-		if (pkg)
+		const pkg = cx.matchBefore(/"@[\w-]*(\/[\w-]*(:[\d.]*)?)?/);
+		if (pkg) {
+			const [own, universe] = await Promise.all([ownPackages(), allPackages()]);
 			return {
 				from: pkg.from + 1,
-				validFor: /^@[\w/-]*$/,
-				options: (await allPackages()).map((p) => ({
-					label: `@preview/${p.name}:${p.version}`,
-					detail: p.description,
-					type: 'namespace'
-				}))
+				validFor: /^@[\w/-]*(:[\d.]*)?$/,
+				options: [
+					...own.map((p, i) => ({
+						label: `@wolframe/${p.name}:${p.version}`,
+						detail: [!p.released && 'Not released', p.description].filter(Boolean).join(' · '),
+						type: 'namespace',
+						// ours first, in this order: the newest version before the older ones
+						boost: Math.max(1, 99 - i)
+					})),
+					...universe.map((p) => ({
+						label: `@preview/${p.name}:${p.version}`,
+						detail: p.description,
+						type: 'namespace'
+					}))
+				]
 			};
+		}
 		const r = await compiler.complete(path, cx.pos, cx.explicit);
 		if (!r) return null;
 		const [from, all] = r;
@@ -162,11 +179,11 @@ const folding = foldService.of((state, from, end) => {
 	return last > line.number ? { from: end, to: state.doc.line(last).to } : null;
 });
 
-/** For a `.typ` file; `goto` opens a place in a file. */
+/** For a `.typ` file; `goto` opens a place in a file, `word` is what was clicked. */
 export const typst = (
 	compiler: Compiler,
 	path: string,
-	goto: (path: string, at: number) => void
+	goto: (path: string, at: number, word: string) => void
 ): Extension => [
 	colours.field,
 	problems.field,
@@ -199,8 +216,13 @@ export const typst = (
 			const pos = view.posAtCoords(e);
 			if (pos === null) return false;
 			e.preventDefault();
+			const at = view.state.doc.lineAt(pos);
+			const word =
+				/^[\p{L}\p{N}_-]*/u.exec(
+					at.text.slice(/[\p{L}\p{N}_-]*$/u.exec(at.text.slice(0, pos - at.from))!.index)
+				)![0] ?? '';
 			void compiler.definition(path, pos).then((d) => {
-				if (d?.path.startsWith('/')) goto(d.path, d.from);
+				if (d) goto(d.path, d.from, word);
 			});
 			return true;
 		}

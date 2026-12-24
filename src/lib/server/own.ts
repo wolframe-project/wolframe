@@ -1,6 +1,7 @@
 // Our own packages, `@wolframe/<name>:<version>`: documents with a `typst.toml`. A release is a
 // frozen copy for everybody who is signed in. Until a version is released, it is the document as it
 // is now, for those who can open it.
+import { scaffold } from '#lib/package.ts';
 import { asText, type Packed } from '#lib/zip.ts';
 import { access } from './access.ts';
 import { blobPath, db, now, writeBlob } from './db.ts';
@@ -256,5 +257,16 @@ export async function fromTemplate(user: string, title: string, spec: string) {
 		.map((f) => ({ path: f.path.slice(top.length), bytes: f.bytes }));
 	const id = fromFiles(user, title, files);
 	setMeta(id, { main: filesOf(id).find((f) => f.path === entrypoint)!.id });
+	return id;
+}
+
+/** A document that is a package, with something in it to start from. */
+export function newPackage(user: string, name: string, template: boolean): string {
+	const files = Object.entries(scaffold(name, template)).map(([path, text]) => ({
+		path,
+		bytes: new TextEncoder().encode(text)
+	}));
+	const id = fromFiles(user, name, files);
+	setMeta(id, { main: filesOf(id).find((f) => f.path === 'example.typ')!.id });
 	return id;
 }

@@ -5,15 +5,24 @@ import { FONTS } from '../fonts.ts';
 import type { Compiled } from './types.ts';
 
 let missing = 0; // when a package last couldn't be fetched
+const live = new Map<string, string | null>(); // see `Compiled.live`
 Object.assign(globalThis, {
 	/** Called by the core, which can't wait for a promise. */
 	wolframeFetch(url: string) {
 		const x = new XMLHttpRequest();
+		const own = /^\/packages\/wolframe\/(.+)-(.+)\.tar\.gz$/.exec(url);
+		const spec = own && `@wolframe/${own[1]}:${own[2]}`;
+		if (spec) live.set(spec, null);
 		try {
 			x.open('GET', url, false);
 			x.responseType = 'arraybuffer';
 			x.send();
-			if (x.status === 200) return new Uint8Array(x.response);
+			if (x.status === 200) {
+				const state = x.getResponseHeader('x-working-copy');
+				if (spec && state) live.set(spec, state);
+				else if (spec) live.delete(spec);
+				return new Uint8Array(x.response);
+			}
 		} catch {
 			// no connection, or not signed in any more
 		}
@@ -44,9 +53,15 @@ const ops = {
 		// they may be reachable again
 		if (missing && Date.now() - missing > 5000) {
 			missing = 0;
+			for (const [spec, state] of live) if (state === null) live.delete(spec);
 			core.retryPackages();
 		}
-		return core.compile();
+		return { ...core.compile(), live: Object.fromEntries(live) };
+	},
+	/** It has changed: fetched again when it is used next. */
+	forgetPackage(spec: string) {
+		live.delete(spec);
+		core.forgetPackage(spec);
 	},
 	text: (path: string) => core.text(path) ?? null,
 	svg: (page: number) => core.pageSvg(page) ?? null,

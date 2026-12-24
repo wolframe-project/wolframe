@@ -166,6 +166,53 @@ fn a_package_that_failed_is_tried_again() {
 }
 
 #[test]
+fn a_forgotten_package_is_fetched_again_and_the_others_are_not() {
+    let (version, asked) = (Arc::new(AtomicUsize::new(1)), Arc::new(Mutex::new(vec![])));
+    let (v, log) = (version.clone(), asked.clone());
+    let mut c = with(
+        Box::new(move |url| {
+            log.lock().unwrap().push(url.to_string());
+            let name = if url.contains("/one-") { "one" } else { "two" };
+            let toml = format!(
+                "[package]\nname = \"{name}\"\nversion = \"1.0.0\"\nentrypoint = \"lib.typ\""
+            );
+            let lib = match v.load(Ordering::SeqCst) {
+                0 => "#let x = ".to_string(),
+                n => format!("#let x = [{}]", "x".repeat(n)),
+            };
+            Some(targz(&[("typst.toml", toml.as_bytes()), ("lib.typ", lib.as_bytes())]))
+        }),
+        &[(
+            "/main.typ",
+            "#import \"@wolframe/one:1.0.0\"\n#import \"@wolframe/two:1.0.0\"\n#one.x #two.x",
+        )],
+    );
+    let first = c.compile();
+    assert!(first.ok, "{:?}", first.diagnostics);
+    // broken for a moment, then mended
+    version.store(0, Ordering::SeqCst);
+    c.forget_package("@wolframe/one:1.0.0");
+    let r = c.compile();
+    assert!(!r.ok);
+    assert_eq!(r.diagnostics[0].path.as_deref(), Some("/main.typ"), "shown at the import");
+    version.store(2, Ordering::SeqCst);
+    c.forget_package("@wolframe/one:1.0.0");
+    c.forget_package("no package");
+    let last = c.compile();
+    assert!(last.ok, "{:?}", last.diagnostics);
+    assert_ne!(first.pages[0].hash, last.pages[0].hash);
+    let of = |n: &str| asked.lock().unwrap().iter().filter(|u| u.contains(n)).count();
+    assert_eq!((of("/one-"), of("/two-")), (3, 1));
+}
+
+#[test]
+fn a_missing_package_of_our_own_may_only_be_unreleased() {
+    let mut c = core(&[("/main.typ", "#import \"@wolframe/plots:1.0.0\": *")]);
+    let r = c.compile();
+    assert_eq!(r.diagnostics[0].message, "@wolframe/plots:1.0.0 is not found or not released");
+}
+
+#[test]
 fn today_is_local() {
     let mut c = core(&[(
         "/main.typ",
