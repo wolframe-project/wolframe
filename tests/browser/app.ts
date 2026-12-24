@@ -133,6 +133,7 @@ await run([
 			await file(page, 'a.typ').dragTo(file(page, 'parts'));
 			await file(page, 'parts/a.typ').waitFor();
 			await menuOf(page, 'parts/a.typ', 'Use as main file');
+			await file(page, 'parts/a.typ').getByText('main', { exact: true }).waitFor(); // the server has answered
 			await settled(page);
 			equal((await problems(page)).length, 0);
 
