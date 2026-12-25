@@ -84,8 +84,12 @@ describe('history', () => {
 		expect((await name(1, 7)).status).toBe(400);
 		expect((await name(99, 'x')).status).toBe(404);
 		expect((await name(1, ' Handed \n in ')).status).toBe(200);
-		const all = (await (await s.as('ann')(`/api/doc/${id}/history`)).json()) as { name: string }[];
-		expect(all.at(-1)!.name).toBe('Handed in');
+		const { versions, days } = (await (await s.as('ann')(`/api/doc/${id}/history`)).json()) as {
+			versions: { name: string }[];
+			days: number | null;
+		};
+		expect(versions.at(-1)!.name).toBe('Handed in');
+		expect(days).toBe(null);
 	});
 	test('a reader can’t have the old edits from the stream either', async () => {
 		const old = await put('ann', 'Old', { 'main.typ': 'SECRET text' });

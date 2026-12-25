@@ -27,7 +27,7 @@ export type Version = {
 	name: string | null;
 	/** The versions of the package released from it. */
 	released: string[];
-	/** It began with going back to this version. */
+	/** It began with going back to this version; `at` is empty if that one isn't kept any more. */
 	back: { seq: number; at: string } | null;
 };
 type Mark = { seq: number; kind: 'name' | 'back'; text: string };
@@ -78,7 +78,8 @@ export function versions(id: string): Version[] {
 			.all(id)
 			.map((u) => [u.name, u.display])
 	);
-	const ends = new Set([1, ...marks.map((m) => m.seq), ...releases.map((r) => r.seq)]);
+	// (what was there at first, or the oldest that is kept, is a version of its own)
+	const ends = new Set([edits[0]?.seq, ...marks.map((m) => m.seq), ...releases.map((r) => r.seq)]);
 
 	const doc = new Y.Doc();
 	const touched = new Set<string>();
@@ -170,4 +171,87 @@ export function markBack(user: string, id: string, to: number) {
 		.query<{ seq: number }, [string]>('SELECT max(seq) seq FROM updates WHERE doc = ?')
 		.get(id)!.seq;
 	mark(user, id, last, 'back', String(to));
+}
+
+// ---- keeping them only for a time ----
+
+/** The setting `HISTORY_DAYS`: how long versions without a name are kept; null = for ever. */
+export function daysKept(setting = process.env.HISTORY_DAYS): number | null {
+	const s = setting?.trim() || '0';
+	if (!/^\d{1,5}$/.test(s)) throw new Error(`HISTORY_DAYS is not a number of days: ${setting}`);
+	return Number(s) || null;
+}
+
+/** Merges edits older than this into one, up to each version that has a name or was released and up
+ *  to the last of them. What was written and deleted in between is gone then, for good: the one
+ *  place that takes something from `updates` of a document that isn't deleted itself. */
+export function forgetOld(days: number, at = new Date()) {
+	const limit = new Date(at.getTime() - days * 24 * 60 * 60_000).toISOString();
+	const docs = db
+		.query<{ doc: string }, [string]>(
+			'SELECT doc FROM updates WHERE at < ? GROUP BY doc HAVING count(*) > 1'
+		)
+		.all(limit);
+	for (const { doc } of docs)
+		try {
+			mergeOld(doc, limit);
+		} catch (e) {
+			console.error(`the old edits of ${doc} stay as they are:`, e);
+		}
+}
+function mergeOld(id: string, limit: string) {
+	const all = db
+		.query<{ seq: number; at: string }, [string]>(
+			'SELECT seq, at FROM updates WHERE doc = ? ORDER BY seq'
+		)
+		.all(id);
+	const young = all.findIndex((e) => e.at >= limit);
+	const old = (young < 0 ? all : all.slice(0, young)).map((e) => e.seq);
+	const named = db
+		.query<{ seq: number }, [string, string]>(
+			`SELECT seq FROM marks WHERE doc = ? AND kind = 'name'
+			 UNION SELECT seq FROM releases WHERE doc = ? AND seq IS NOT NULL`
+		)
+		.all(id, id);
+	const stay = new Set([old.at(-1), ...named.map((n) => n.seq)]);
+	if (old.every((seq) => stay.has(seq))) return;
+
+	const data = db.query<{ data: Uint8Array }, [string, number]>(
+		'SELECT data FROM updates WHERE doc = ? AND seq = ?'
+	);
+	const content = (d: Y.Doc) =>
+		JSON.stringify([
+			files(d).map((f) => [f.id, f.path, f.blob ?? f.text!.toString()]),
+			[...Y.decodeStateVector(Y.encodeStateVector(d))].sort(([a], [b]) => a - b)
+		]);
+	const was = new Y.Doc();
+	const now = new Y.Doc();
+	const merged: { seq: number; data: Uint8Array }[] = [];
+	let from = 0;
+	for (let i = 0; i < old.length; i++) {
+		if (!stay.has(old[i])) continue;
+		const sv = Y.encodeStateVector(was);
+		was.transact(() => {
+			for (const seq of old.slice(from, i + 1)) Y.applyUpdate(was, data.get(id, seq)!.data);
+		});
+		const one = Y.encodeStateAsUpdate(was, sv);
+		Y.applyUpdate(now, one);
+		if (was.store.pendingStructs || now.store.pendingStructs || content(was) !== content(now))
+			throw new Error('merged it would be another document');
+		if (i > from) merged.push({ seq: old[i], data: one });
+		from = i + 1;
+	}
+	db.transaction(() => {
+		for (const m of merged)
+			db.run('UPDATE updates SET data = ? WHERE doc = ? AND seq = ?', [m.data, id, m.seq]);
+		for (const seq of old)
+			if (!stay.has(seq)) db.run('DELETE FROM updates WHERE doc = ? AND seq = ?', [id, seq]);
+		db.run(
+			`DELETE FROM marks WHERE doc = $id AND kind = 'back'
+			 AND seq NOT IN (SELECT seq FROM updates WHERE doc = $id)`,
+			{ $id: id } as never
+		);
+	})();
+	was.destroy();
+	now.destroy();
 }

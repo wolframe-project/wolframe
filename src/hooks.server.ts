@@ -3,6 +3,7 @@ import { userOf } from '#lib/server/access.ts';
 import { backup, cleanBlobs, db, now } from '#lib/server/db.ts';
 import { catchUpManifests, catchUpSearch, flushSearch, purge } from '#lib/server/docs.ts';
 import { closeStreams } from '#lib/server/events.ts';
+import { daysKept, forgetOld } from '#lib/server/history.ts';
 import { catchUpUses } from '#lib/server/own.ts';
 import { tokenRoute } from '#lib/server/token.ts';
 
@@ -13,6 +14,7 @@ export const init: ServerInit = async () => {
 		console.error('PROXY_SECRET is not set: nobody could be told apart. See README.md.');
 		process.exit(1);
 	}
+	const days = daysKept(); // a mistake in the setting is said now, not at night
 	catchUpManifests();
 	await catchUpUses();
 	catchUpSearch();
@@ -28,6 +30,7 @@ export const init: ServerInit = async () => {
 		try {
 			backup();
 			purge();
+			if (days) forgetOld(days); // (after the backup)
 			cleanBlobs();
 			last = day;
 		} catch (e) {

@@ -5,7 +5,15 @@ import { bringBack } from '../src/lib/history.ts';
 import { addBlob, addText, files, removeFile, rename, replaceFile } from '../src/lib/project.ts';
 import { db } from '../src/lib/server/db.ts';
 import { append, create, forget, purge, setDeleted } from '../src/lib/server/docs.ts';
-import { markBack, setName, stateAt, versions } from '../src/lib/server/history.ts';
+import {
+	daysKept,
+	forgetOld,
+	isEdit,
+	markBack,
+	setName,
+	stateAt,
+	versions
+} from '../src/lib/server/history.ts';
 
 const T0 = Date.parse('2026-12-21T10:00:00.000Z');
 const MIN = 60_000;
@@ -160,6 +168,114 @@ test('the document at every edit is what it was', () => {
 	}
 	was.forEach((s, i) => expect(text(stateAt(id, i + 1)).text!.toString()).toBe(s));
 	expect(files(stateAt(id, 0))).toEqual([]);
+});
+
+describe('keeping unnamed versions only for a time', () => {
+	const DAY = 24 * 60 * MIN;
+	/** 100 days after T0. */
+	const later = new Date(T0 + 100 * DAY);
+	const rows = (id: string) =>
+		db
+			.query<{ seq: number; data: Uint8Array }, [string]>(
+				'SELECT seq, data FROM updates WHERE doc = ? ORDER BY seq'
+			)
+			.all(id);
+	const holds = (id: string, s: string) =>
+		rows(id).some((r) => Buffer.from(r.data).includes(Buffer.from(s)));
+
+	test('older edits become one; what was deleted before is gone, named and released ones stay', () => {
+		const { id, edit } = doc();
+		edit('ann', 1, type('SECRET1 '));
+		const named = edit('ann', 30, (d) => text(d).text!.delete(0, 8));
+		setName('ann', id, named, 'Handed in');
+		edit('bob', 60, type('SECRET2 '));
+		const released = edit('bob', 90, (d) => text(d).text!.delete(0, 7));
+		db.run(
+			"INSERT INTO releases (name, version, by, at, blob, doc, seq) VALUES ('ann/p', '1.0.0', 'ann', '', '', ?, ?)",
+			[id, released]
+		);
+		const kept = edit('ann', 120, type('KEPT '));
+		setName('ann', id, kept, 'With text');
+		edit('ann', 150, (d) => text(d).text!.delete(0, 5));
+		const last = edit('ann', 180, type('x'));
+		const young = edit('ann', 95 * 24 * 60, type('YOUNG '));
+		const now = edit('ann', 95 * 24 * 60 + 1, (d) => text(d).text!.delete(0, 6));
+		const was = [named, released, kept, last, young, now].map((n) =>
+			text(stateAt(id, n)).text!.toString()
+		);
+		forgetOld(90, later);
+		expect(rows(id).map((r) => r.seq)).toEqual([named, released, kept, last, young, now]);
+		expect(rows(id).map((r) => text(stateAt(id, r.seq)).text!.toString())).toEqual(was);
+		expect(['SECRET1', 'SECRET2', 'KEPT', 'YOUNG'].map((s) => holds(id, s))).toEqual([
+			false,
+			false,
+			true,
+			true
+		]);
+		expect(versions(id).map((v) => v.name ?? v.released[0])).toEqual([
+			undefined, // (YOUNG came and went in one version, which isn't listed)
+			'With text',
+			'1.0.0',
+			'Handed in'
+		] as never);
+		// and again, when there is nothing to do
+		const before = rows(id);
+		forgetOld(90, later);
+		expect(rows(id)).toEqual(before);
+	});
+	test('whoever comes back with an old copy and edits of their own fits in', () => {
+		const { id, edit } = doc();
+		const old = stateAt(id, 1);
+		edit('ann', 1, type('one '));
+		edit('ann', 2, (d) => text(d).text!.delete(0, 5));
+		forgetOld(90, later);
+		text(old).text!.insert(5, ' mine');
+		expect(append(id, 'bob', Y.encodeStateAsUpdate(old))).toBeGreaterThan(3);
+		for (const r of rows(id)) Y.applyUpdate(old, r.data);
+		expect(text(old).text!.toString()).toBe('tart mine');
+		expect(text(stateAt(id, Infinity)).text!.toString()).toBe('tart mine');
+	});
+	test('a going back whose version is gone still says so', () => {
+		const { id, edit } = doc();
+		edit('ann', 1, type('a'));
+		const target = edit('ann', 2, type('b'));
+		edit('ann', 3, type('c'));
+		edit('ann', 95 * 24 * 60, type('d'));
+		markBack('ann', id, target);
+		edit('ann', 95 * 24 * 60 + 1, (d) => text(d).text!.delete(0, 2));
+		forgetOld(90, later);
+		expect(isEdit(id, target)).toBe(false);
+		expect(versions(id)[0].back).toEqual({ seq: target, at: '' });
+	});
+	test('random edits: every state that stays is the same as before', () => {
+		const { id, edit } = doc();
+		for (let i = 1; i < 60; i++)
+			edit(i % 3 ? 'ann' : 'bob', i * 2 * 24 * 60, (d) => {
+				const t = text(d).text!;
+				if (i % 4) t.insert((i * 7) % (t.length + 1), `😀${i} `);
+				else t.delete((i * 5) % 3, 4);
+				if (i % 10 === 0) addText(d, `f${i}.typ`, 'x');
+				if (i % 10 === 5 && i > 10) removeFile(d, files(d).find((f) => f.path[0] === 'f')!.id);
+			});
+		for (const n of [7, 20, 33]) setName('ann', id, n, `v${n}`);
+		const show = (n: number) =>
+			files(stateAt(id, n)).map((f) => [f.id, f.path, f.text?.toString()]);
+		const was = new Map(rows(id).map((r) => [r.seq, show(r.seq)]));
+		forgetOld(60, new Date(T0 + 118 * DAY));
+		expect(rows(id).length).toBeLessThan(40);
+		for (const r of rows(id)) expect(show(r.seq)).toEqual(was.get(r.seq)!);
+	});
+	test('the setting: only a whole number of days turns it on', () => {
+		for (const [v, days] of [
+			[undefined, null],
+			['', null],
+			['0', null],
+			['90', 90],
+			[' 90 ', 90]
+		] as const)
+			expect(daysKept(v)).toBe(days);
+		for (const v of ['-1', '1.5', 'ninety', '90d']) expect(() => daysKept(v)).toThrow();
+	});
 });
 
 describe('bringing back', () => {
