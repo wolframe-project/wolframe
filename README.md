@@ -3,6 +3,7 @@
 A self-hosted editor for [Typst](https://typst.app): text on the left, the finished pages on the right, updated while you type. Typst runs in the browser, the server only keeps the documents.
 
 - Writing together: share a document or work as a team, see each other's cursors, and who is in which file
+- A history: who changed what, with the changes marked and the pages of that time; bring back a version or a single file
 - Documents in folders, search in titles and text, ZIP in and out, a trash for 30 days
 - Several files per document, pictures, your own fonts, packages from Typst Universe
 - Own packages: write a layout once, `#import "@your-name/package:1.0.0"` in every document, start new ones from its template
@@ -28,6 +29,21 @@ For Firefox and Chrome. Safari was much slower in tests ([measurements](docs/rou
 | Add and remove people, rename or delete the team  | ✓     |           |          |
 
 A team always has an admin, and can only be deleted when it has no documents left. Whoever is taken out can't open anything any more, at once; what they hadn't sent yet they can still save for themselves. Everyone who can sign in can see the names of the others who have.
+
+## History
+
+"History" in the ⋯ menu shows the earlier versions of a document to everybody who can **write** in it; readers see only the document as it is now. Edits belong to one version until nobody has written for ten minutes, or it has lasted an hour.
+
+- **A version** shows its source with the changes marked and its pages. A version can get a name ("Handed in"); releases of a package are in the list by themselves.
+- **"Bring this version back…"** and **"Bring this file back"** are edits like any other: what was there before stays in the history, and it can be undone.
+- **How long:** for ever, or as many days as `HISTORY_DAYS` says. Then older versions without a name are removed every night, after the backup, and text that was deleted before that is gone for good; named versions and releases stay. Pictures stay as long as their document. (The backups of the last 14 nights still have everything.)
+- Title and main file are always today's, and packages that aren't released are shown as they are now. What was written offline appears at the time it arrived.
+
+## The admin's archive
+
+For when somebody has left: whoever is in the group `ADMIN_GROUP` has "All documents of everyone" in the ⋯ menu of the documents page. They see the title, owner and last edit of every document and can download its files as they are now, but not open or change it. Every download is written to the server's log.
+
+The group comes from the header `Remote-Groups`, so **the proxy has to set it itself with every request**, as Authelia's snippet does. If it passed on what a browser sends, anybody could be admin.
 
 ## Own packages
 
@@ -61,6 +77,8 @@ A server with little memory (under about 4 GB free) may not manage that. `build/
 | `AUTHELIA_URL`    | unset           | Authelia's address; "Sign out" leads to its `/logout`. Unset: no "Sign out"    |
 | `COMMONPLACE_URL` | unset           | adds a link to Commonplace on the documents page                               |
 | `API_TOKEN`       | unset           | lets Commonplace list and search documents, see below; unset: it can't         |
+| `HISTORY_DAYS`    | unset           | versions without a name are removed after this many days; unset or `0`: never  |
+| `ADMIN_GROUP`     | unset           | this group can download all documents, see above; unset: nobody can            |
 | `DATA_DIR`        | `/data`         | database, files, packages, fonts, backups                                      |
 | `PORT`            | `3000`          |                                                                                |
 | `TZ`              | the container's | backups are made after 3 o'clock                                               |
@@ -108,7 +126,9 @@ location ~ ^/api/doc/[^/]+/events$ {
   subject: 'user:<you>'
 ```
 
-and `default_policy: deny`. Only then add the co-writer to the rule for Wolframe: `subject: ['user:<you>', 'user:<co-writer>']`. (Sharing documents isn't built yet; everybody has only their own.)
+and `default_policy: deny`. Only then add the co-writer to the rule for Wolframe: `subject: ['user:<you>', 'user:<co-writer>']`, or a group for all of them: `subject: ['user:<you>', 'group:wolframe']`.
+
+These rules don't count for services that sign in **through Authelia with OpenID**: each of those clients needs an `authorization_policy` of its own that names who may.
 
 ### Documents in Commonplace
 
@@ -143,6 +163,7 @@ bun run check && bun run lint && bun run test
 bun tests/browser/core.ts            # the compiler in Firefox and Chromium
 bun tests/browser/editor.ts          # the editor, in the built app
 bun tests/browser/app.ts             # documents, files, top bar
+bun tests/browser/history.ts         # earlier versions, going back, the admin's archive
 bun tests/browser/together.ts        # several people at once: sharing, teams, cursors
 bun bench/editor.ts firefox thesis   # how fast a page follows a letter (`together`: while somebody else writes)
 ```

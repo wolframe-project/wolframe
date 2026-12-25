@@ -16,7 +16,7 @@ Commonplace is single-user: whoever passes Authelia can reach mail, calendar and
 - The code lives in `../wolframe`
 - Browsers: **Firefox first, then Chrome**. Safari and the iPad are not a goal
 - Commonplace's search finds titles **and the text inside documents**
-- History is kept forever, so co-writers can also read text that was deleted earlier
+- History is kept forever, or for `HISTORY_DAYS` (named versions and releases always), so co-writers can also read text that was deleted earlier. Readers can't
 - The admin can get any document, but **only as a compressed archive to download**: no opening, editing or taking over
 
 **Proposed by Claude (veto while reading)**
@@ -75,7 +75,7 @@ One `Y.Doc` per document: a `files` map from file id to `{ path, text: Y.Text }`
 
 SQLite tables:
 - `documents(id, owner, title, main, created, edited)`: `owner` is a user or `team:<id>`
-- `updates(doc, seq, user, at, data)`: append-only and **kept** (history needs it). Loading uses the latest snapshot plus the updates after it
+- `updates(doc, seq, user, at, data)`: append-only and **kept** (history needs it), unless `HISTORY_DAYS` says how long; then older ones are merged up to the next named version or release. Loading uses the latest snapshot plus the updates after it
 - `snapshots(doc, seq, at, data)`: made when a document has been idle; a cache, never a reason to delete updates
 - `members(doc, user, role)`: role is `write` or `read`
 - `teams(id, name, created)`, `team_members(team, user, role)`: role is `admin`, `write` or `read`
@@ -108,7 +108,7 @@ Pictures, fonts and PDFs are blobs by content hash in `DATA_DIR/blobs`. The nigh
 - An open event stream is closed as soon as its user is removed from the document. Wolframe isn't told when an Authelia account is disabled, so a stream also ends after 5 minutes and reconnects, which passes Authelia again.
 - One exception to all this: `GET /api/list`, `GET /api/search` and `GET /api/picture` (for Commonplace) check only their own token, and only read.
 - **Before the first co-writer gets an account**: restrict the Authelia rules of Commonplace, and of every other service behind the same Authelia, to Markus. Commonplace's README describes a rule without a user, which lets every account in.
-- **Admin** (`ADMIN_USER`, an Authelia name; unset = nobody): a page listing every document's title, owner and last edit, each with "Download archive" (ZIP of the current files, without history). It is a route of its own that checks for the admin; `access()` doesn't know the admin, so no other route opens up. If an owner leaves, the ZIP is imported as a new document. Each download is written to the server's log.
+- **Admin** (`ADMIN_GROUP`, a group in Authelia; unset = nobody): a page listing every document's title, owner and last edit, each with "Download archive" (ZIP of the current files, without history). It is a route of its own that checks for the admin; `access()` doesn't know the admin, so no other route opens up. If an owner leaves, the ZIP is imported as a new document. Each download is written to the server's log.
 - **Teams** (round 4): a team owns documents, folders and a namespace. Its admins count as `owner` of its documents. Whoever has two roles gets the higher one. A team always has an admin.
 - Only the owner shares, deletes and releases. Sharing means typing an Authelia name; names seen before are suggested.
 - Links in the preview open only for `http(s)` and `mailto`; a CSP covers the rest, since co-writers' content is drawn as SVG.
