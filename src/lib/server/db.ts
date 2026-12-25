@@ -36,6 +36,12 @@ db.run(`CREATE TABLE IF NOT EXISTS updates (
 	doc TEXT NOT NULL, seq INTEGER NOT NULL, user TEXT NOT NULL, at TEXT NOT NULL, data BLOB NOT NULL,
 	PRIMARY KEY (doc, seq)
 )`);
+// said about edits: `name` = the version that ends there is called `text`, `back` = the next edit goes
+// back to edit number `text` (`history.ts`)
+db.run(`CREATE TABLE IF NOT EXISTS marks (
+	doc TEXT NOT NULL, seq INTEGER NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('name', 'back')),
+	text TEXT NOT NULL, by TEXT NOT NULL, at TEXT NOT NULL, PRIMARY KEY (doc, seq, kind)
+)`);
 // a cache for loading, never a reason to delete updates
 db.run(`CREATE TABLE IF NOT EXISTS snapshots (
 	doc TEXT PRIMARY KEY, seq INTEGER NOT NULL, at TEXT NOT NULL, data BLOB NOT NULL

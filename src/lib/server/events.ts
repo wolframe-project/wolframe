@@ -1,11 +1,15 @@
 // A document's edits as server-sent events.
 import { access, type User } from './access.ts';
 import { join } from './here.ts';
-import { listen, state, updatesAfter, type Stored } from './docs.ts';
+import { anyBefore, listen, state, updatesAfter, type Stored } from './docs.ts';
 
 const HEARTBEAT = 30_000;
 /** Then the browser connects again, which passes Authelia once more. */
 const LIFETIME = 5 * 60_000;
+
+/** Whoever only reads gets edits up to this old. Older ones hold what was deleted since; the state
+ *  doesn't. */
+const RECENT = 60_000;
 
 const open = new Set<() => void>();
 /** The server waits for open requests before it stops, and a stream is one. */
@@ -55,7 +59,8 @@ export function stream(id: string, who: User, after: number, client?: string): R
 			checks.add(check);
 			say('retry: 1000\n\n');
 			// more than there is: this server was restored from a backup
-			if (after > state(id).seq) say('event: resync\ndata: \n\n');
+			const old = () => anyBefore(id, after, new Date(Date.now() - RECENT).toISOString());
+			if (after > state(id).seq || (role === 'read' && old())) say('event: resync\ndata: \n\n');
 			else for (const u of updatesAfter(id, after)) send(u);
 			// (closed meanwhile: `send` looks at the role)
 			if (client && open.has(close))

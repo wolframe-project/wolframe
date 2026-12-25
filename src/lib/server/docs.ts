@@ -192,6 +192,10 @@ export function append(
 	}
 }
 
+/** Was one of the edits after `seq` made before `at`? */
+export const anyBefore = (id: string, seq: number, at: string) =>
+	!!db.query('SELECT 1 FROM updates WHERE doc = ? AND seq > ? AND at < ? LIMIT 1').get(id, seq, at);
+
 /** All the caller lacks, given their state vector, and what the server has. */
 export function state(id: string, sv?: Uint8Array) {
 	const { doc, seq } = load(id);
@@ -415,7 +419,7 @@ export function purge() {
 		db.transaction(() => {
 			for (const t of [
 				...['updates', 'snapshots', 'members', 'doc_blobs', 'fts', 'placed', 'pictures'],
-				...['manifests', 'uses']
+				...['manifests', 'uses', 'marks']
 			])
 				db.run(`DELETE FROM ${t} WHERE doc = ?`, [id]);
 			db.run('DELETE FROM documents WHERE id = ?', [id]);

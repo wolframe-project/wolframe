@@ -440,7 +440,8 @@ export class Sync {
 			if (this.doc.store.pendingStructs || this.doc.store.pendingDs) this.#relisten();
 		});
 		es.addEventListener('resync', () => {
-			this.#full = true;
+			// (whoever only reads has nothing the server could lack)
+			if (this.#role !== 'read' || this.unsent) this.#full = true;
 			this.#relisten();
 		});
 		const on = (event: string, fn: (data: never) => void) =>

@@ -1,0 +1,173 @@
+// The versions of a document, worked out from its log of edits. Only who can write sees them (the
+// routes ask `need()`): they hold everything that was ever deleted.
+import * as Y from 'yjs';
+import { files } from '#lib/project.ts';
+import { Refused } from './access.ts';
+import { db, now } from './db.ts';
+
+/** After this long without an edit another version begins, */
+const PAUSE = 10 * 60_000;
+/** and after this long in any case. */
+const LONGEST = 60 * 60_000;
+
+export type Changed = {
+	id: string;
+	path: string;
+	kind: 'new' | 'deleted' | 'renamed' | 'replaced' | 'changed';
+	/** The path before, of a renamed one. */
+	was?: string;
+};
+export type Version = {
+	/** Its last edit. */
+	seq: number;
+	at: string;
+	people: { user: string; display: string }[];
+	files: Changed[];
+	/** Given by somebody. */
+	name: string | null;
+	/** The versions of the package released from it. */
+	released: string[];
+	/** It began with going back to this version. */
+	back: { seq: number; at: string } | null;
+};
+type Mark = { seq: number; kind: 'name' | 'back'; text: string };
+type Edit = { seq: number; user: string; at: string; data: Uint8Array };
+
+/** The files, to compare: what they hold is only looked at where something was touched. */
+type Seen = Map<string, { path: string; text?: string; blob?: string }>;
+function compare(
+	before: Seen,
+	doc: Y.Doc,
+	touched: Set<string>
+): { after: Seen; files: Changed[] } {
+	const after: Seen = new Map();
+	const out: Changed[] = [];
+	for (const { id, path, text, blob } of files(doc)) {
+		const old = before.get(id);
+		const is = {
+			path,
+			blob,
+			text: text && (touched.has(id) || old?.text === undefined ? text.toString() : old.text)
+		};
+		after.set(id, is);
+		if (!old) out.push({ id, path, kind: 'new' });
+		else if (old.path !== path) out.push({ id, path, kind: 'renamed', was: old.path });
+		else if (old.blob !== blob) out.push({ id, path, kind: 'replaced' });
+		else if (old.text !== is.text) out.push({ id, path, kind: 'changed' });
+	}
+	for (const [id, { path }] of before) if (!after.has(id)) out.push({ id, path, kind: 'deleted' });
+	return { after, files: out.sort((a, b) => (a.path < b.path ? -1 : 1)) };
+}
+
+/** The newest first. One in which nothing remained different is left out, if it has no name. */
+export function versions(id: string): Version[] {
+	const edits = db
+		.query<Edit, [string]>('SELECT seq, user, at, data FROM updates WHERE doc = ? ORDER BY seq')
+		.all(id);
+	const marks = db.query<Mark, [string]>('SELECT seq, kind, text FROM marks WHERE doc = ?').all(id);
+	const releases = db
+		.query<{ seq: number; version: string }, [string]>(
+			'SELECT seq, version FROM releases WHERE doc = ? AND seq IS NOT NULL ORDER BY rowid'
+		)
+		.all(id);
+	const names = new Map(
+		db
+			.query<{ name: string; display: string }, [string]>(
+				'SELECT name, display FROM users WHERE name IN (SELECT user FROM updates WHERE doc = ?)'
+			)
+			.all(id)
+			.map((u) => [u.name, u.display])
+	);
+	const ends = new Set([1, ...marks.map((m) => m.seq), ...releases.map((r) => r.seq)]);
+
+	const doc = new Y.Doc();
+	const touched = new Set<string>();
+	doc.getMap('files').observeDeep((events) => {
+		for (const e of events)
+			if (e.path.length) touched.add(String(e.path[0]));
+			else for (const key of e.keys.keys()) touched.add(key);
+	});
+	const out: Version[] = [];
+	let seen: Seen = new Map();
+	for (let i = 0; i < edits.length;) {
+		const from = i;
+		const began = Date.parse(edits[i].at);
+		do i++;
+		while (
+			i < edits.length &&
+			!ends.has(edits[i - 1].seq) &&
+			Date.parse(edits[i].at) - Date.parse(edits[i - 1].at) < PAUSE &&
+			Date.parse(edits[i].at) - began <= LONGEST
+		);
+		const these = edits.slice(from, i);
+		touched.clear();
+		doc.transact(() => {
+			for (const e of these) Y.applyUpdate(doc, e.data);
+		});
+		const { seq, at } = these.at(-1)!;
+		const { after, files } = compare(seen, doc, touched);
+		seen = after;
+		const name = marks.find((m) => m.seq === seq && m.kind === 'name')?.text ?? null;
+		const released = releases.filter((r) => r.seq === seq).map((r) => r.version);
+		if (!files.length && !name && !released.length) continue;
+		// (noted at the edit before it)
+		const back = marks.find((m) => m.seq === these[0].seq - 1 && m.kind === 'back');
+		out.push({
+			seq,
+			at,
+			people: [...new Set(these.map((e) => e.user))].map((user) => ({
+				user,
+				display: names.get(user) ?? user
+			})),
+			files,
+			name,
+			released,
+			back: back
+				? { seq: Number(back.text), at: edits.find((e) => e.seq === Number(back.text))?.at ?? '' }
+				: null
+		});
+	}
+	doc.destroy();
+	return out.reverse();
+}
+
+/** The document as it was after this edit. */
+export function stateAt(id: string, seq: number): Y.Doc {
+	const doc = new Y.Doc();
+	const edits = db
+		.query<{ data: Uint8Array }, [string, number]>(
+			'SELECT data FROM updates WHERE doc = ? AND seq <= ? ORDER BY seq'
+		)
+		.all(id, Math.min(seq, Number.MAX_SAFE_INTEGER));
+	doc.transact(() => {
+		for (const e of edits) Y.applyUpdate(doc, e.data);
+	});
+	return doc;
+}
+
+export const isEdit = (id: string, seq: number) =>
+	Number.isSafeInteger(seq) &&
+	!!db.query('SELECT 1 FROM updates WHERE doc = ? AND seq = ?').get(id, seq);
+
+const mark = (user: string, id: string, seq: number, kind: Mark['kind'], text: string) =>
+	db.run(
+		`INSERT INTO marks (doc, seq, kind, text, by, at) VALUES (?, ?, ?, ?, ?, ?)
+		 ON CONFLICT (doc, seq, kind) DO UPDATE SET text = excluded.text, by = excluded.by,
+		 at = excluded.at`,
+		[id, seq, kind, text, user, now()]
+	);
+/** Null takes the name away. */
+export function setName(user: string, id: string, seq: number, name: string | null) {
+	if (!isEdit(id, seq)) throw new Refused('There is no such version.');
+	if (name) mark(user, id, seq, 'name', name);
+	else db.run("DELETE FROM marks WHERE doc = ? AND seq = ? AND kind = 'name'", [id, seq]);
+}
+/** The next edit goes back to version `to`. Said before it, so that what is there now ends a version
+ *  and can be found again. */
+export function markBack(user: string, id: string, to: number) {
+	if (!isEdit(id, to)) throw new Refused('There is no such version.');
+	const last = db
+		.query<{ seq: number }, [string]>('SELECT max(seq) seq FROM updates WHERE doc = ?')
+		.get(id)!.seq;
+	mark(user, id, last, 'back', String(to));
+}

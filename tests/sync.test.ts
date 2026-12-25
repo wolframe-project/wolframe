@@ -23,6 +23,8 @@ class Fake {
 	role = 'owner';
 	/** The document belongs to nobody but the user. */
 	own = true;
+	/** Old edits aren't given to who only reads: they are told to ask for the state. */
+	strict = false;
 	/** What was sent about cursors. */
 	cursors: unknown[] = [];
 	requests: string[] = [];
@@ -117,7 +119,10 @@ class Events extends EventTarget {
 		this.client = q.get('client');
 		const after = Number(q.get('after'));
 		server.streams.add(this);
-		if (after > server.log.length) queueMicrotask(() => this.dispatchEvent(new Event('resync')));
+		if (after > server.log.length || (server.strict && after < server.log.length)) {
+			queueMicrotask(() => this.dispatchEvent(new Event('resync')));
+			return;
+		}
 		server.log
 			.slice(after)
 			.forEach((e, i) => e.client !== this.client && this.send(after + i + 1, e.data));
@@ -178,6 +183,29 @@ describe('the usual way', () => {
 		expect(server.text.toString()).toBe('start!');
 		server.edit((t) => t.insert(0, '> '));
 		await until(() => text(s).toString() === '> start!');
+	});
+	test('a reader who missed something asks for the state once, and sends nothing', async () => {
+		const server = new Fake();
+		server.role = 'read';
+		server.own = false;
+		server.strict = true;
+		// an edit comes between the state and the stream
+		let edited = false;
+		const real = server.Events;
+		server.Events = class extends real {
+			constructor(url: string) {
+				if (!edited) server.edit((t) => t.insert(0, '> '));
+				edited = true;
+				super(url);
+			}
+		} as typeof server.Events;
+		const s = await open(server, fresh());
+		await until(() => text(s)?.toString() === '> start');
+		await saved(s);
+		await Bun.sleep(100);
+		expect(server.requests.filter((r) => r !== 'POST here')).toEqual(['GET state', 'GET state']);
+		server.edit((t) => t.insert(0, '> '));
+		await until(() => text(s).toString() === '> > start');
 	});
 	test('typing is sent together, not letter by letter', async () => {
 		const server = new Fake();
