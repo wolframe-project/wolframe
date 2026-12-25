@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import * as Y from 'yjs';
 import { addBlob, addText, files, guessMain, type FileEntry } from '#lib/project.ts';
 import { asText, type Packed } from '#lib/zip.ts';
-import type { Role } from './access.ts';
+import { RANK_IN_SQL, TEAM, type Role } from './access.ts';
 import { blobPath, db, now, putBlob, reclaimBlob } from './db.ts';
 import { manifest } from './manifest.ts';
 import { namespaceOf } from './namespace.ts';
@@ -125,8 +125,14 @@ export function catchUpManifests() {
 	db.run('PRAGMA user_version = 2');
 }
 
-/** A new document; `fill` puts its files in (an empty `main.typ` without it). */
-export function create(user: string, title: string, fill?: (d: Y.Doc, id: string) => void): string {
+/** A new document; `fill` puts its files in (an empty `main.typ` without it). `owner` can be a
+ *  team that the user may put documents in. */
+export function create(
+	user: string,
+	title: string,
+	fill?: (d: Y.Doc, id: string) => void,
+	owner = user
+): string {
 	const id = crypto.randomUUID();
 	const doc = new Y.Doc();
 	if (fill) fill(doc, id);
@@ -137,7 +143,7 @@ export function create(user: string, title: string, fill?: (d: Y.Doc, id: string
 		const at = now();
 		db.run(
 			'INSERT INTO documents (id, owner, title, main, created, edited) VALUES (?, ?, ?, ?, ?, ?)',
-			[id, user, title, all.find((f) => f.path === path)?.id ?? '', at, at]
+			[id, owner, title, all.find((f) => f.path === path)?.id ?? '', at, at]
 		);
 		store(id, 1, user, Y.encodeStateAsUpdate(doc));
 		noteManifest(id, all);
@@ -204,13 +210,20 @@ export function listen(id: string, fn: (e: Stored) => void): () => void {
 }
 
 export type DocInfo = {
-	/** The user's own folder it is in, null = the top. */
+	/** The folder of its owner's it is in, null = the top. */
 	folder: string | null;
 	/** When the picture of the first page was made, null = there is none. */
 	picture: string | null;
 	id: string;
 	title: string;
+	/** A user, or a team as `team:<id>`. */
 	owner: string;
+	/** To show. */
+	ownerName: string;
+	/** The id of the team that owns it. */
+	team: string | null;
+	/** 1: single people were added to it. */
+	shared: 0 | 1;
 	main: string;
 	created: string;
 	edited: string;
@@ -220,14 +233,20 @@ export type DocInfo = {
 	role: Role;
 };
 
-const REACHABLE = `SELECT d.id, d.title, d.owner, d.main, d.created, d.edited, d.deleted,
-	CASE WHEN d.owner = $user THEN 'owner' ELSE m.role END role, l.folder, p.at picture,
+const REACHABLE = `SELECT d.id, d.title, d.owner, d.main, d.created, d.edited, d.deleted, d.role,
+	coalesce(t.name, u.display, d.owner) ownerName, t.id team, l.folder, p.at picture,
+	EXISTS (SELECT 1 FROM members WHERE doc = d.id) shared,
 	EXISTS (SELECT 1 FROM manifests WHERE doc = d.id) package
-	FROM documents d LEFT JOIN members m ON m.doc = d.id AND m.user = $user
-	LEFT JOIN placed l ON l.doc = d.id AND l.user = $user LEFT JOIN pictures p ON p.doc = d.id
-	WHERE (d.owner = $user OR (m.role IS NOT NULL AND d.deleted IS NULL))`;
+	FROM (
+		SELECT d.*, CASE ${RANK_IN_SQL} WHEN 3 THEN 'owner' WHEN 2 THEN 'write' WHEN 1 THEN 'read' END role
+		FROM documents d
+	) d
+	LEFT JOIN teams t ON d.owner = '${TEAM}' || t.id LEFT JOIN users u ON u.name = d.owner
+	LEFT JOIN placed l ON l.doc = d.id AND l.user = d.owner LEFT JOIN pictures p ON p.doc = d.id
+	WHERE (d.role = 'owner' OR (d.role IS NOT NULL AND d.deleted IS NULL))`;
 
-/** Everything the user can open, the last edited first, and their own trash (`deleted` is set). */
+/** Everything the user can open, the last edited first, and the trash of what they own (`deleted` is
+ *  set). */
 export const list = (user: string) =>
 	db.query<DocInfo, { $user: string }>(`${REACHABLE} ORDER BY d.edited DESC`).all({ $user: user });
 
@@ -334,16 +353,25 @@ export function setMeta(id: string, { title, main }: { title?: string; main?: st
 const KEPT = 30 * 86_400_000;
 export const goneAt = (deleted: string) => new Date(Date.parse(deleted) + KEPT).toISOString();
 
+/** Gives it to another owner; whether that is allowed is decided in `teams.ts`. */
+export const setOwner = (id: string, owner: string) =>
+	db.transaction(() => {
+		db.run('UPDATE documents SET owner = ? WHERE id = ?', [owner, id]);
+		db.run('DELETE FROM placed WHERE doc = ?', [id]);
+		db.run('DELETE FROM members WHERE doc = ? AND user = ?', [id, owner]);
+		noteManifest(id, filesOf(id));
+	})();
+
 /** Into the trash, or with null out of it. */
 export const setDeleted = (id: string, at: string | null) =>
 	db.run('UPDATE documents SET deleted = ? WHERE id = ?', [at, id]);
 
-/** The current files and blobs as a new document of the user's, without the history. */
-export function copy(user: string, from: string, title: string): string {
+/** The current files and blobs as a new document of the user's, or of a team, without the history. */
+export function copy(user: string, from: string, title: string, owner = user): string {
 	const all = filesOf(from);
 	const main = all.find((f) => f.id === mainOf(from))?.path;
 	return db.transaction(() => {
-		const id = create(user, title, (d, id) => {
+		const fill = (d: Y.Doc, id: string) => {
 			for (const f of all) {
 				if (f.text) addText(d, f.path, f.text.toString());
 				else if (hasBlob(from, f.blob!)) {
@@ -351,7 +379,8 @@ export function copy(user: string, from: string, title: string): string {
 					db.run('INSERT OR IGNORE INTO doc_blobs (doc, hash) VALUES (?, ?)', [id, f.blob!]);
 				}
 			}
-		});
+		};
+		const id = create(user, title, fill, owner);
 		const same = filesOf(id).find((f) => f.path === main);
 		if (same) setMeta(id, { main: same.id });
 		db.run(
@@ -390,16 +419,17 @@ export function purge() {
 }
 
 /** A new document from these files. */
-export const fromFiles = (user: string, title: string, all: Packed[]): string =>
-	db.transaction(() =>
-		create(user, title, (d, id) => {
+export const fromFiles = (user: string, title: string, all: Packed[], owner = user): string =>
+	db.transaction(() => {
+		const fill = (d: Y.Doc, id: string) => {
 			for (const { path, bytes } of all) {
 				const text = asText(path, bytes);
 				if (text === null) addBlob(d, path, putBlob(id, bytes));
 				else addText(d, path, text);
 			}
-		})
-	)();
+		};
+		return create(user, title, fill, owner);
+	})();
 
 /** The current files with their bytes. */
 export function packed(id: string): Packed[] {

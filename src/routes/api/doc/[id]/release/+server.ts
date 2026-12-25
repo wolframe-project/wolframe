@@ -1,7 +1,7 @@
 import { error } from '@sveltejs/kit';
-import { need } from '#lib/server/access.ts';
+import { need, Refused } from '#lib/server/access.ts';
 import { object } from '#lib/server/http.ts';
-import { Refused, release, status } from '#lib/server/own.ts';
+import { release, status } from '#lib/server/own.ts';
 import type { RequestHandler } from './$types';
 
 /** Freezes the version that the user saw in `typst.toml`. */

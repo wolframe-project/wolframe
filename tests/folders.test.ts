@@ -21,10 +21,10 @@ const names = (user: string) =>
 test('folders in folders, renamed and moved', () => {
 	const a = addFolder('ana', 'Uni', null)!;
 	const b = addFolder('ana', 'Numerics', a)!;
-	expect(folders('ana')).toContainEqual({ id: b, name: 'Numerics', parent: a });
+	expect(folders('ana')).toContainEqual({ id: b, name: 'Numerics', parent: a, team: null });
 	expect(changeFolder('ana', b, { name: 'Analysis' })).toBe(true);
 	expect(changeFolder('ana', b, { parent: null })).toBe(true);
-	expect(folders('ana')).toContainEqual({ id: b, name: 'Analysis', parent: null });
+	expect(folders('ana')).toContainEqual({ id: b, name: 'Analysis', parent: null, team: null });
 });
 test('a folder never goes into itself or what it holds', () => {
 	const a = addFolder('cyc', 'a', null)!;
@@ -44,15 +44,13 @@ test("another user's folders can't be seen, used or changed", () => {
 	expect(at('tom', doc)).toBeNull();
 	expect(names('eva')).toEqual(['Mine']);
 });
-test('each user puts a shared document where they like', () => {
+test('only its owner puts a shared document into a folder', () => {
 	const doc = create('own', 'Shared');
-	db.run("INSERT INTO members (doc, user, role) VALUES (?, 'guest', 'read')", [doc]);
+	db.run("INSERT INTO members (doc, user, role) VALUES (?, 'guest', 'write')", [doc]);
 	const [f, g] = [addFolder('own', 'A', null)!, addFolder('guest', 'B', null)!];
-	place('own', doc, f);
-	place('guest', doc, g);
-	expect([at('own', doc), at('guest', doc)]).toEqual([f, g]);
-	place('own', doc, null);
-	expect([at('own', doc), at('guest', doc)]).toEqual([null, g]);
+	expect(place('own', doc, f)).toBe(true);
+	expect(place('guest', doc, g)).toBe(false);
+	expect(at('own', doc)).toBe(f);
 });
 test('deleting a folder deletes nothing in it: all of it moves up', () => {
 	const a = addFolder('del', 'a', null)!;

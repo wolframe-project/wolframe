@@ -12,8 +12,16 @@ export const closeStreams = () => {
 	for (const close of [...open]) close();
 };
 
+/** After somebody's role changed, anywhere: ends the streams of whoever has another one now. Their
+ *  browsers then ask for the state, and hear what it is. */
+export function recheck() {
+	for (const check of [...checks]) check();
+}
+const checks = new Set<() => void>();
+
 export function stream(id: string, user: string, after: number, client?: string): Response {
 	const enc = new TextEncoder();
+	const role = access(user, id);
 	let close = () => {};
 	const body = new ReadableStream<Uint8Array>({
 		start(c) {
@@ -28,6 +36,7 @@ export function stream(id: string, user: string, after: number, client?: string)
 			const end = setTimeout(() => close(), LIFETIME);
 			close = () => {
 				if (!open.delete(close)) return;
+				checks.delete(check);
 				stop();
 				clearInterval(beat);
 				clearTimeout(end);
@@ -37,7 +46,9 @@ export function stream(id: string, user: string, after: number, client?: string)
 					// the browser was faster
 				}
 			};
+			const check = () => access(user, id) !== role && close();
 			open.add(close);
+			checks.add(check);
 			say('retry: 1000\n\n');
 			// more than there is: this server was restored from a backup
 			if (after > state(id).seq) say('event: resync\ndata: \n\n');

@@ -5,14 +5,11 @@
 // `name` is `markus/sheet` in everything here, but only `sheet` in a manifest.
 import { NAME, scaffold, VERSION } from '#lib/package.ts';
 import { asText, type Packed } from '#lib/zip.ts';
-import { access } from './access.ts';
+import { access, Refused } from './access.ts';
 import { blobPath, db, now, writeBlob } from './db.ts';
 import { filesOf, fromFiles, goneAt, hasBlob, info, packed, setMeta, state } from './docs.ts';
 import { manifest, type Fault, type Manifest } from './manifest.ts';
 import { namespaceOf } from './namespace.ts';
-
-/** Why there is no release; the message is for the user. */
-export class Refused extends Error {}
 
 type Release = {
 	name: string;
@@ -274,7 +271,7 @@ export function ownPackages(user: string): OwnPackage[] {
 
 const SPEC = new RegExp(`^(${NAME}/${NAME}):(${VERSION})$`);
 /** A new document from the template in a package, `markus/sheet:1.0.0`; null if there is none. */
-export async function fromTemplate(user: string, title: string, spec: string) {
+export async function fromTemplate(user: string, title: string, spec: string, owner = user) {
 	const [, name, version] = SPEC.exec(spec) ?? [];
 	const all = name ? await ownFiles(user, name, version) : null;
 	const m = all && manifest(all.map((f) => ({ path: f.path, text: asText(f.path, f.bytes) })));
@@ -284,20 +281,20 @@ export async function fromTemplate(user: string, title: string, spec: string) {
 	const files = all
 		.filter((f) => f.path.startsWith(top))
 		.map((f) => ({ path: f.path.slice(top.length), bytes: f.bytes }));
-	const id = fromFiles(user, title, files);
+	const id = fromFiles(user, title, files, owner);
 	setMeta(id, { main: filesOf(id).find((f) => f.path === entrypoint)!.id });
 	return id;
 }
 
 /** A document that is a package, with something in it to start from. */
-export function newPackage(user: string, name: string, template: boolean): string {
-	const files = Object.entries(scaffold(`${namespaceOf(user)}/${name}`, template)).map(
+export function newPackage(user: string, name: string, template: boolean, owner = user): string {
+	const files = Object.entries(scaffold(`${namespaceOf(owner)}/${name}`, template)).map(
 		([path, text]) => ({
 			path,
 			bytes: new TextEncoder().encode(text)
 		})
 	);
-	const id = fromFiles(user, name, files);
+	const id = fromFiles(user, name, files, owner);
 	setMeta(id, { main: filesOf(id).find((f) => f.path === 'example.typ')!.id });
 	return id;
 }

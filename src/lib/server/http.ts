@@ -1,5 +1,7 @@
 import { error } from '@sveltejs/kit';
+import { Refused } from './access.ts';
 import { Unavailable } from './packages.ts';
+import { mayPut, teamKey } from './teams.ts';
 
 const MB = 2 ** 20;
 export const MAX_UPDATE = 20 * MB;
@@ -56,6 +58,23 @@ export const cachedFile = (path: Promise<string | null>) =>
 			headers: { 'content-type': 'application/octet-stream' }
 		});
 	}, FOREVER);
+
+/** Runs it; 409 with the reason if it is refused. */
+export function refusable<T>(fn: () => T): T {
+	try {
+		return fn();
+	} catch (e) {
+		if (e instanceof Refused) error(409, e.message);
+		throw e;
+	}
+}
+
+/** Who gets what is made: the user, or the team with this id. */
+export function ownerIn(user: string, team: unknown): string {
+	if (team === undefined || team === null) return user;
+	const owner = teamKey(String(team));
+	return mayPut(user, owner) ? owner : error(403, 'You can’t put documents there.');
+}
 
 /** A folder's id in a request; none means the top. */
 export function folderId(v: unknown): string | null {

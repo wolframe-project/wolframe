@@ -7,6 +7,12 @@ import { db } from './db.ts';
 export type User = { name: string; display: string };
 export type Role = 'owner' | 'write' | 'read';
 
+/** Something that is not possible; the message is for the user. */
+export class Refused extends Error {}
+
+/** `documents.owner` is a user's name, or this and the id of a team (`teams.ts`). */
+export const TEAM = 'team:';
+
 /** Is this the secret? Never while none is set. */
 export function same(sent: string | null | undefined, secret: string | undefined) {
 	const [a, b] = [Buffer.from(sent ?? ''), Buffer.from(secret ?? '')];
@@ -31,7 +37,7 @@ function utf8(s: string) {
 
 export function userOf(req: Request): User | null {
 	const name = req.headers.get('remote-user');
-	if (name && fromProxy(req)) {
+	if (name && !name.startsWith(TEAM) && fromProxy(req)) {
 		const display = req.headers.get('remote-name');
 		return { name: utf8(name), display: display ? utf8(display) : utf8(name) };
 	}
@@ -40,24 +46,29 @@ export function userOf(req: Request): User | null {
 	return dev ? { name: dev, display: dev } : null;
 }
 
+/** The highest role of `$user` on a document `d`, as a number: 3 owner, 2 write, 1 read, 0 none.
+ *  They have it as its owner, because it is shared with them, or in the team that owns it, whose
+ *  admins count as owners. For `access()` and the list of documents, so they can't disagree. */
+export const RANK_IN_SQL = `max(
+	coalesce((SELECT CASE role WHEN 'write' THEN 2 ELSE 1 END FROM members
+		WHERE doc = d.id AND user = $user), 0),
+	CASE WHEN d.owner = $user THEN 3 ELSE 0 END,
+	coalesce((SELECT CASE role WHEN 'admin' THEN 3 WHEN 'write' THEN 2 ELSE 1 END FROM team_members
+		WHERE user = $user AND d.owner = '${TEAM}' || team), 0)
+)`;
+const ROLES: (Role | null)[] = [null, 'read', 'write', 'owner'];
+
 /** The one place that decides who may do what with a document. In the trash it is there for nobody
  *  but its owner; only what imports it as a package goes on for the others too (`trash`). */
 export function access(user: string, doc: string, trash = false): Role | null {
 	const d = db
-		.query<{ owner: string; deleted: string | null }, [string]>(
-			'SELECT owner, deleted FROM documents WHERE id = ?'
+		.query<{ rank: number; deleted: string | null }, { $user: string; $doc: string }>(
+			`SELECT ${RANK_IN_SQL} rank, d.deleted FROM documents d WHERE d.id = $doc`
 		)
-		.get(doc);
+		.get({ $user: user, $doc: doc });
 	if (!d) return null;
-	if (d.owner === user) return 'owner';
-	if (d.deleted && !trash) return null;
-	return (
-		db
-			.query<{ role: Role }, [string, string]>(
-				'SELECT role FROM members WHERE doc = ? AND user = ?'
-			)
-			.get(doc, user)?.role ?? null
-	);
+	const role = ROLES[d.rank];
+	return d.deleted && !trash && role !== 'owner' ? null : role;
 }
 
 const RANK: Record<Role, number> = { read: 1, write: 2, owner: 3 };

@@ -17,7 +17,8 @@ import {
 } from '../src/lib/server/docs.ts';
 import { isName } from '../src/lib/package.ts';
 import { namespaceOf } from '../src/lib/server/namespace.ts';
-import { archive, ownFiles, ownPackages, release, Refused, status } from '../src/lib/server/own.ts';
+import { archive, ownFiles, ownPackages, release, status } from '../src/lib/server/own.ts';
+import { Refused } from '../src/lib/server/access.ts';
 
 beforeEach(() => {
 	for (const { id } of db.query<{ id: string }, []>('SELECT id FROM documents').all()) forget(id);

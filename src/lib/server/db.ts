@@ -45,11 +45,20 @@ db.run(`CREATE TABLE IF NOT EXISTS members (
 	PRIMARY KEY (doc, user)
 )`);
 db.run('CREATE INDEX IF NOT EXISTS members_user ON members (user)');
+// a team owns documents as `team:<id>` (`teams.ts`)
+db.run(
+	'CREATE TABLE IF NOT EXISTS teams (id TEXT PRIMARY KEY, name TEXT NOT NULL, created TEXT NOT NULL)'
+);
+db.run(`CREATE TABLE IF NOT EXISTS team_members (
+	team TEXT NOT NULL, user TEXT NOT NULL,
+	role TEXT NOT NULL CHECK (role IN ('admin', 'write', 'read')), PRIMARY KEY (team, user)
+)`);
+db.run('CREATE INDEX IF NOT EXISTS team_members_user ON team_members (user)');
 // the blobs a document may serve: knowing a hash isn't enough
 db.run(`CREATE TABLE IF NOT EXISTS doc_blobs (
 	doc TEXT NOT NULL, hash TEXT NOT NULL, PRIMARY KEY (doc, hash)
 )`);
-// every user's own order: a shared document can be in another folder for each of them
+// of the owner of the documents in them: a user, or a team together
 db.run(`CREATE TABLE IF NOT EXISTS folders (
 	id TEXT PRIMARY KEY, user TEXT NOT NULL, name TEXT NOT NULL, parent TEXT
 )`);

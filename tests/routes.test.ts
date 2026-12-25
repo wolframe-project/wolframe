@@ -102,7 +102,7 @@ describe('who may do what', () => {
 		['GET', `/blob/${HASH}`, {}, 200, 200, 200],
 		['POST', '/copy', json({}), 200, 200, 200],
 		['GET', '/zip', {}, 200, 200, 200],
-		['PUT', '/folder', json({ folder: null }, 'PUT'), 200, 200, 200],
+		['PUT', '/folder', json({ folder: null }, 'PUT'), 200, 403, 403],
 		['PUT', '/picture', bin(PNG), 200, 200, 403],
 		['GET', '/picture', {}, 200, 200, 200],
 		['GET', '/package', {}, 200, 200, 200],
