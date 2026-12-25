@@ -3,11 +3,14 @@
 	let {
 		value,
 		done,
+		label = 'New name',
 		class: className
 	}: {
 		value: string;
 		/** Null = leave it as it is. False keeps the field open. */
 		done: (name: string | null) => boolean | void;
+		/** Also shown while it is empty, if it isn't the usual one. */
+		label?: string;
 		class?: string;
 	} = $props();
 
@@ -31,7 +34,8 @@
 
 <input
 	data-rename
-	aria-label="New name"
+	aria-label={label}
+	placeholder={label === 'New name' ? undefined : label}
 	class={className}
 	bind:value={text}
 	{@attach start}

@@ -29,7 +29,11 @@ const STREAM_LIVES = 5000;
 const LONGEST_SV = 1500;
 
 class Trouble extends Error {
-	constructor(readonly status: 'offline' | 'signin' | 'refused') {
+	constructor(
+		readonly status: 'offline' | 'signin' | 'refused',
+		/** Refused, but not to read. */
+		readonly lowered = false
+	) {
 		super(status);
 	}
 }
@@ -141,6 +145,7 @@ export class Sync {
 	#reached = false;
 
 	#trouble: Trouble['status'] | null = null;
+	#lowered = false;
 	/** Edits made here that the server hasn't confirmed. */
 	#pending: Uint8Array[] = [];
 	/** Send all the server lacks, not only `#pending`. */
@@ -202,6 +207,11 @@ export class Sync {
 	get role() {
 		this.#subscribe();
 		return this.#role;
+	}
+	/** `refused` means only that writing isn't allowed any more. */
+	get lowered() {
+		this.#subscribe();
+		return this.#trouble === 'refused' && this.#lowered;
 	}
 	/** Also before the server has answered, if it was so the last time. */
 	get onlyReads() {
@@ -388,7 +398,7 @@ export class Sync {
 		}
 		if (r.type === 'opaqueredirect' || (r.status >= 300 && r.status < 400) || r.status === 401)
 			throw new Trouble('signin');
-		if (r.status === 403 || r.status === 404) throw new Trouble('refused');
+		if (r.status === 403 || r.status === 404) throw new Trouble('refused', r.status === 403);
 		return r;
 	}
 
@@ -523,6 +533,7 @@ export class Sync {
 			} catch (e) {
 				if (!(e instanceof Trouble)) console.error(e);
 				this.#trouble = e instanceof Trouble ? e.status : 'offline';
+				this.#lowered = e instanceof Trouble && e.lowered;
 				this.#again = false;
 				this.here.reset([]);
 				if (this.#trouble === 'refused') this.#orphaned();

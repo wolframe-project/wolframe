@@ -19,3 +19,15 @@ export function goneOn(deleted: string, now = new Date()): string {
 	d.setDate(d.getDate() + 30);
 	return `Gone on ${fmt(d, { day: 'numeric', month: 'short', ...(d < now ? { year: 'numeric' } : {}) })}`;
 }
+const clock = (d: Date) => d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+/** 15:40 */
+export const time = (iso: string) => clock(new Date(iso));
+/** Mon 21 Dec, in other years with the year */
+export function dayOf(iso: string, now = new Date()): string {
+	const d = new Date(iso);
+	const year = d.getFullYear() === now.getFullYear() ? '' : ` ${d.getFullYear()}`;
+	return `${fmt(d, { weekday: 'short' })} ${fmt(d, { day: 'numeric', month: 'short' })}${year}`;
+}
+export const isToday = (iso: string, now = new Date()) => day(new Date(iso)) === day(now);
+/** Mon 21 Dec, 15:40 */
+export const moment = (iso: string, now = new Date()) => `${dayOf(iso, now)}, ${time(iso)}`;

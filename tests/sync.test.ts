@@ -398,6 +398,8 @@ describe('trouble', () => {
 			await until(() => s.status === 'refused');
 			expect(text(s).toString()).toBe('mine start');
 			expect(s.unsent).toBe(true);
+			// only 403 says that reading is still possible
+			expect(s.lowered).toBe(status === 403);
 			await s.close();
 			expect(await copies('ana')).toContainEqual({ id, dirty: true });
 		});

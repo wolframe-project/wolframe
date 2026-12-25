@@ -1,6 +1,6 @@
 <script lang="ts">
 	// Somebody's initials; with a colour where cursors have the same one.
-	let { name, color }: { name: string; color?: number } = $props();
+	let { name, color, small = false }: { name: string; color?: number; small?: boolean } = $props();
 	const initials = $derived(
 		name
 			.split(/[\s._-]+/)
@@ -14,8 +14,9 @@
 <span
 	title={name}
 	class={[
-		'grid size-6.5 shrink-0 place-items-center rounded-full text-[11px] font-semibold',
-		color === undefined ? 'bg-muted' : 'text-background'
+		'grid shrink-0 place-items-center rounded-full font-semibold',
+		small ? 'size-5 text-[9px]' : 'size-6.5 text-[11px]',
+		color !== undefined ? 'text-background' : small ? 'bg-border' : 'bg-muted'
 	]}
 	style={color === undefined ? undefined : `background: var(--person-${color})`}
 >

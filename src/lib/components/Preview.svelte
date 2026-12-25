@@ -1,11 +1,27 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
+	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
+	import { names } from '#lib/people.ts';
 	import Page from './Page.svelte';
-	import type { Workspace } from '#lib/workspace.svelte.ts';
+	import type { Compiler } from '#lib/core/client.svelte.ts';
+	import type { Place } from '#lib/core/types.ts';
 
 	import { Button } from './ui/button/index.ts';
 
-	let { ws, dark = false }: { ws: Workspace; dark?: boolean } = $props();
+	let {
+		ws,
+		dark = false,
+		past = false
+	}: {
+		ws: {
+			compiler: Compiler | null;
+			place: Place[] | null;
+			goto: (path: string, at: number) => void;
+		};
+		dark?: boolean;
+		/** Of an earlier version: pages of another one must not stand in for its own. */
+		past?: boolean;
+	} = $props();
 
 	const GAP = 16;
 	const TOP = 18;
@@ -19,7 +35,9 @@
 	let zoom = $state<number | null>(null);
 
 	const compiler = $derived(ws.compiler);
-	const pages = $derived(compiler?.pages ?? []);
+	const error = $derived(compiler?.problems.find((p) => p.severity === 'error'));
+	const pages = $derived(past && error ? [] : (compiler?.pages ?? []));
+	const live = $derived(past && !error ? (compiler?.unreleased ?? []) : []);
 	const widest = $derived(Math.max(1, ...pages.map((p) => p.width)));
 	const scale = $derived(zoom ?? Math.max(0.1, (width - 2 * SIDE) / widest));
 	const tops = $derived.by(() => {
@@ -39,7 +57,7 @@
 	const last = $derived(at(top + height));
 	/** The page most of the view shows. */
 	const current = $derived(at(top + height / 2));
-	const old = $derived(!!pages.length && !!compiler?.problems.some((p) => p.severity === 'error'));
+	const old = $derived(!!pages.length && !!error);
 
 	function setZoom(to: number | null) {
 		const middle = (top + height / 2) / scale;
@@ -75,13 +93,24 @@
 	}
 </script>
 
-<section class="relative h-full min-w-0 bg-(--ground)" aria-label="Preview">
+<section class="relative flex h-full min-w-0 flex-col bg-(--ground)" aria-label="Preview">
+	{#if live.length}
+		<div
+			class="mx-6 mt-3 flex shrink-0 gap-2.25 rounded-[9px] bg-popover px-3 py-2.25 text-[12.5px] leading-normal ring-1 ring-border"
+		>
+			<TriangleAlert class="mt-0.5 size-3.75 shrink-0" />
+			<span class="min-w-0 wrap-anywhere">
+				It imports {names(live)}, which {live.length === 1 ? "isn't" : "aren't"} released. The pages show
+				{live.length === 1 ? 'that package as it is' : 'those packages as they are'} now.
+			</span>
+		</div>
+	{/if}
 	<div
 		bind:this={box}
 		bind:clientWidth={width}
 		bind:clientHeight={height}
 		onscroll={() => (top = box.scrollTop)}
-		class="h-full overflow-auto"
+		class="min-h-0 flex-1 overflow-auto"
 	>
 		<div
 			class="flex w-max min-w-full flex-col items-center"
@@ -110,6 +139,13 @@
 		<div class="pill top-3 flex items-center gap-2.5 p-1 pl-3">
 			The preview stopped after several crashes
 			<Button size="sm" onclick={() => compiler.restart()}>Start again</Button>
+		</div>
+	{:else if past && error}
+		<div class="absolute inset-x-6 top-1/3 text-center text-[13px]">
+			<p class="font-medium">This version has errors, so there are no pages</p>
+			<p class="mt-1 wrap-anywhere text-muted-foreground">
+				{error.path ? `${error.path.replace(/^\//, '')}: ` : ''}{error.message}
+			</p>
 		</div>
 	{:else if !pages.length && (!compiler || compiler.busy)}
 		<div class="pill top-3 px-3 py-1.5">Preparing the preview…</div>

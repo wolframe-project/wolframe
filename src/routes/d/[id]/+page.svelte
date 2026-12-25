@@ -6,6 +6,7 @@
 	import { page } from '$app/state';
 	import { api, attempt, download, fileName } from '#lib/api.ts';
 	import { choose } from '#lib/choice.svelte.ts';
+	import { bringBack, takeLater, type Later } from '#lib/history.ts';
 	import Grip from '#lib/components/app/Grip.svelte';
 	import Editor from '#lib/components/Editor.svelte';
 	import FileList from '#lib/components/FileList.svelte';
@@ -20,16 +21,41 @@
 	let { data }: PageProps = $props();
 
 	let ws = $state.raw<Workspace>();
+	/** To be brought back, chosen in the history. */
+	let back = $state.raw<Later | null>(null);
 	const user = $derived(data.user.name);
 	const id = $derived(page.params.id!);
 	$effect(() => {
 		const [u, i] = [user, id];
 		const w = untrack(() => new Workspace(u, i));
 		ws = w;
-		return () => void w.close();
+		back = takeLater(i);
+		return () => {
+			toast.dismiss('back'); // (its "Undo" is about this workspace)
+			void w.close();
+		};
 	});
 	$effect(() => {
 		if (ws?.sync.ready) untrack(() => ws!.start());
+	});
+	$effect(() => {
+		if (!back || !ws?.compiler || ws.sync.status !== 'saved') return;
+		const [w, what] = [ws, back];
+		untrack(() => {
+			back = null;
+			if (w.readOnly) return void toast('You can only read this document now');
+			void attempt(async () => {
+				if (!what.ids) await api('POST', `/api/doc/${what.doc}/history/back`, { seq: what.seq });
+				if (ws !== w) return;
+				const undo = bringBack(w.sync.doc, what.old, what.ids);
+				if (what.ids) w.open = what.ids[0];
+				toast(what.says, {
+					id: 'back',
+					duration: 30_000,
+					action: { label: 'Undo', onClick: undo }
+				});
+			});
+		});
 	});
 	// a jump from a document that uses this one as a package; once: `replaceState` leaves `page.url`
 	// as it was
@@ -69,7 +95,9 @@
 	async function keep() {
 		const w = ws!;
 		const answer = await choose(
-			'You no longer have access to this document',
+			w.sync.lowered
+				? 'You can only read this document now'
+				: 'You no longer have access to this document',
 			[
 				{ value: 'zip', label: 'Download as ZIP' },
 				{ value: 'new', label: 'Save as a new document' }

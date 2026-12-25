@@ -1,44 +1,16 @@
 <script lang="ts">
 	// A file that isn't text: a picture or a PDF is shown, and can be put into the text.
 	import Download from '@lucide/svelte/icons/download';
-	import { attempt, download } from '#lib/api.ts';
+	import { download } from '#lib/api.ts';
 	import { nameOf, parentOf } from '#lib/tree.ts';
 	import type { Workspace } from '#lib/workspace.svelte.ts';
+	import Bytes, { typeOf } from './app/Bytes.svelte';
 	import { Button } from './ui/button/index.ts';
 
 	let { ws, path, hash }: { ws: Workspace; path: string; hash: string } = $props();
 
-	const TYPES: Record<string, string> = {
-		png: 'image/png',
-		jpg: 'image/jpeg',
-		jpeg: 'image/jpeg',
-		gif: 'image/gif',
-		webp: 'image/webp',
-		svg: 'image/svg+xml',
-		pdf: 'application/pdf'
-	};
-	const type = $derived(TYPES[path.split('.').at(-1)!.toLowerCase()]);
 	let bytes = $state.raw<Uint8Array | null>(null);
-	let url = $state('');
-	$effect(() => {
-		const [h, t] = [hash, type];
-		let made = '';
-		let old = false;
-		bytes = null;
-		url = '';
-		void attempt(async () => {
-			const b = await ws.blob(h);
-			if (old) return;
-			if (!b) throw new Error('The file cannot be loaded');
-			bytes = b;
-			if (t)
-				url = made = URL.createObjectURL(new Blob([b as Uint8Array<ArrayBuffer>], { type: t }));
-		});
-		return () => {
-			old = true;
-			URL.revokeObjectURL(made);
-		};
-	});
+	const type = $derived(typeOf(path));
 	const size = (n: number) =>
 		n < 1000 ? `${n} bytes` : n < 1e6 ? `${Math.round(n / 1000)} KB` : `${(n / 1e6).toFixed(1)} MB`;
 	/** As seen from the file it is put into. */
@@ -79,18 +51,5 @@
 			</Button>
 		{/if}
 	</div>
-	<div class="grid min-h-0 flex-1 place-items-center p-6">
-		{#if url && type === 'application/pdf'}
-			<iframe src={url} title={nameOf(path)} class="h-full w-full rounded-lg border"></iframe>
-		{:else if url}
-			<!-- always on white: drawings are mostly black on nothing -->
-			<img
-				src={url}
-				alt={nameOf(path)}
-				class="max-h-full min-h-0 max-w-full rounded-lg border bg-white object-contain p-5"
-			/>
-		{:else if bytes}
-			<p class="text-muted-foreground">This kind of file can’t be shown here</p>
-		{/if}
-	</div>
+	<div class="min-h-0 flex-1 p-6"><Bytes {path} {hash} load={ws.blob} bind:bytes /></div>
 </div>

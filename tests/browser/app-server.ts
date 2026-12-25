@@ -16,7 +16,11 @@ export async function app() {
 		symlinkSync(join(kept, d), join(dir, d));
 	}
 	const server = await start(
-		{ AUTHELIA_URL: 'http://auth.test', COMMONPLACE_URL: 'http://commonplace.test' },
+		{
+			AUTHELIA_URL: 'http://auth.test',
+			COMMONPLACE_URL: 'http://commonplace.test',
+			ADMIN_GROUP: 'admins'
+		},
 		dir
 	);
 	const as = server.as('markus');
@@ -24,7 +28,7 @@ export async function app() {
 	const others = new Map<string, ReturnType<typeof proxyFor>>();
 	/** Requests that get this status instead of an answer, by a part of their address. */
 	const blocked = new Map<string, number>();
-	const proxyFor = (as: ReturnType<typeof server.as>) =>
+	const proxyFor = (as: ReturnType<typeof server.as>, groups = 'users') =>
 		Bun.serve({
 			port: 0,
 			hostname: '127.0.0.1',
@@ -35,7 +39,10 @@ export async function app() {
 				const u = new URL(req.url);
 				const r = await as(u.pathname + u.search, {
 					method: req.method,
-					headers: Object.fromEntries([...req.headers].filter(([k]) => k !== 'host')),
+					headers: {
+						...Object.fromEntries([...req.headers].filter(([k]) => k !== 'host')),
+						'remote-groups': groups
+					},
 					body: req.body ? await req.arrayBuffer() : undefined,
 					signal: req.signal
 				});
@@ -50,7 +57,8 @@ export async function app() {
 	return {
 		url: address(proxy),
 		urlOf(user: string) {
-			if (!others.has(user)) others.set(user, proxyFor(server.as(user)));
+			if (!others.has(user))
+				others.set(user, proxyFor(server.as(user), user === 'root' ? 'users,admins' : 'users'));
 			return address(others.get(user)!);
 		},
 		blocked,

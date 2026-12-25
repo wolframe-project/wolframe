@@ -5,6 +5,7 @@
 	import Download from '@lucide/svelte/icons/download';
 	import Eye from '@lucide/svelte/icons/eye';
 	import FileText from '@lucide/svelte/icons/file-text';
+	import HistoryIcon from '@lucide/svelte/icons/history';
 	import Lock from '@lucide/svelte/icons/lock';
 	import LogOut from '@lucide/svelte/icons/log-out';
 	import Package from '@lucide/svelte/icons/package';
@@ -68,7 +69,9 @@
 						? `Ask ${ws.info.team ? `an admin of ${ws.info.ownerName}` : ws.info.ownerName} if you need to write`
 						: ''
 				] as const)
-			: STATES[ws.sync.status]
+			: ws.sync.lowered
+				? ([Eye, 'You can only read now', 'Your last changes were not sent before that'] as const)
+				: STATES[ws.sync.status]
 	);
 	let sharing = $state(false);
 
@@ -108,6 +111,11 @@
 			await ws.loadPack();
 			releasing = !!ws.pack;
 		});
+	const history = async () => {
+		// so that what was typed last is in it
+		for (let i = 0; ws.sync.unsent && i < 20; i++) await new Promise((r) => setTimeout(r, 100));
+		await goto(`/d/${ws.sync.id}/history`);
+	};
 	/** A copy goes where the document is, if the user may put something there. */
 	const putTeam = $derived(team && ws.sync.role !== 'read' ? team : undefined);
 	const copy = () =>
@@ -221,6 +229,9 @@
 		<Download />PDF
 	</Button>
 	<MoreMenu>
+		{#if ws.sync.role && !ws.readOnly}
+			<Menu.Item onSelect={history}><HistoryIcon />History</Menu.Item>
+		{/if}
 		<Menu.Item onSelect={zip}><Archive />Download as ZIP</Menu.Item>
 		<Menu.Item onSelect={copy}><Copy />Make a copy{team && !putTeam ? ' of my own' : ''}</Menu.Item>
 		<Menu.Item onSelect={() => (settings = true)}><Settings2 />Document settings…</Menu.Item>

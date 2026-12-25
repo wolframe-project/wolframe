@@ -4,7 +4,10 @@
 	import Folder from '@lucide/svelte/icons/folder';
 	import Plus from '@lucide/svelte/icons/plus';
 	import Users from '@lucide/svelte/icons/users';
+	import { page } from '$app/state';
 	import { api, attempt } from '#lib/api.ts';
+	import { names } from '#lib/people.ts';
+	import type { People, team as teamOf } from '#lib/server/teams.ts';
 	import { MINE, type Library, type Place, type Spot } from '#lib/library.svelte.ts';
 	import Note from './app/Note.svelte';
 	import Picker from './app/Picker.svelte';
@@ -77,6 +80,29 @@
 		what && target.place !== what.from.place ? lib.team(target.place) : undefined
 	);
 
+	/** Who can't open it any more once it is out of the team; null = not known yet. */
+	let losing = $state.raw<{ names: string[]; shared: boolean } | null>(null);
+	const out = $derived(
+		what?.kind === 'doc' && what.from.place !== MINE && target.place === MINE ? what : null
+	);
+	$effect(() => {
+		losing = null;
+		if (!out) return;
+		const { id, from } = out;
+		void attempt(async () => {
+			const [team, doc] = await Promise.all([
+				api<NonNullable<ReturnType<typeof teamOf>>>('GET', `/api/team/${from.place}`),
+				api<People>('GET', `/api/doc/${id}/member`)
+			]);
+			if (out?.id !== id) return;
+			const stay = new Set([page.data.user.name, ...doc.people.map((p) => p.user)]);
+			losing = {
+				names: team.people.filter((p) => !stay.has(p.user)).map((p) => p.display),
+				shared: doc.people.some((p) => p.user !== page.data.user.name)
+			};
+		});
+	});
+
 	function go() {
 		if (what) move(what, target);
 		close();
@@ -102,6 +128,20 @@
 		<Note icon={Users}>
 			It will belong to the team: everyone in {team.name} can open it, and only its admins can take it
 			out again.
+		</Note>
+	{/if}
+	{#if losing}
+		<Note icon={Users}>
+			It will belong to you{losing.shared ? '' : ' alone'}.
+			{#if losing.names.length > 3}
+				{losing.names[0]} and {losing.names.length - 1} others can't open it any more{losing.shared
+					? '; people it is shared with still can'
+					: ''}.
+			{:else if losing.names.length}
+				{names(losing.names)} can't open it any more{losing.shared
+					? '; people it is shared with still can'
+					: ''}.
+			{/if}
 		</Note>
 	{/if}
 	{#snippet buttons()}

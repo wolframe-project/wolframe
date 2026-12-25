@@ -43,6 +43,8 @@ export class Compiler {
 	pages = $state.raw<PageInfo[]>([]);
 	/** Of the last text that was compiled without having changed meanwhile. */
 	problems = $state.raw<Diagnostic[]>([]);
+	/** Packages in them that aren't released, as they are now: "@markus/sheet:1.0.0". */
+	unreleased = $state.raw<string[]>([]);
 	/** The pages don't show the last edits yet. */
 	busy = $state(true);
 	/** Why there is no compiler, after it crashed too often. */
@@ -290,6 +292,7 @@ export class Compiler {
 			if (r.error === undefined) {
 				const { ok, pages, diagnostics, live, trash } = r.value as Compiled;
 				this.#live = live;
+				this.unreleased = Object.keys(live).filter((spec) => live[spec] !== null);
 				this.#lookLater();
 				if (ok) this.pages = pages;
 				// (their places are those of an older text otherwise)

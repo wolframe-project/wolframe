@@ -37,6 +37,9 @@
 	--person-1: #a2470f;
 	--person-2: #6d3fae;
 	--person-3: #17704f;
+	/* earlier versions: what came, what went */
+	--add: #17704f;
+	--del: #b3261e;
 }
 
 .dark {
@@ -68,6 +71,8 @@
 	--person-1: #f0a878;
 	--person-2: #c3a4f2;
 	--person-3: #7fd0ad;
+	--add: #7fd0ad;
+	--del: #ff9a91;
 }
 
 @theme inline {
