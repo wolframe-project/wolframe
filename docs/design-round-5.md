@@ -1,6 +1,6 @@
 # Design of round 5
 
-Approved by Markus on 2026-12-25: [Wolframe: history](https://claude.ai/artifact/GSvYuoj71jBKGunBDr9TsV), version `1798215271-3ae5`.
+Approved by Markus on 2026-12-25: [Wolframe: history](https://claude.ai/artifact/GSvYuoj71jBKGunBDr9TsV), version `1798216724-18f5`.
 
 - "History" is the first entry of a document's ⋯ menu. The list of versions takes the place of the file list; the chosen one shows its files, those that didn't change behind one line.
 - What came is green and underlined, what went is red and struck through: inside a line where only words changed, as whole lines otherwise.
@@ -9,7 +9,7 @@ Approved by Markus on 2026-12-25: [Wolframe: history](https://claude.ai/artifact
 - "You can only read now" is said to whoever was lowered to reader, "no longer have access" only to whoever was removed.
 - Moving a document out of a team names who can't open it any more. The roles in the sharing dialog say what they see of the history.
 
-Added afterwards, **waiting for an OK**:
+Added afterwards, approved the same day:
 
 - A version with errors has no pages and says why.
 - The line below the list that says how long versions without a name are kept, and the same in a document without earlier versions.
