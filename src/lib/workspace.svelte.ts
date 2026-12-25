@@ -55,7 +55,7 @@ export class Workspace {
 	/** What the server says about it as a package. */
 	pack = $state.raw<Status | null>(null);
 
-	readOnly = $derived.by(() => this.sync.role === 'read' || this.sync.status === 'refused');
+	readOnly = $derived.by(() => this.sync.onlyReads || this.sync.status === 'refused');
 	/** The editor, and the text file it had last. */
 	view: EditorView | null = null;
 	lastText = '';

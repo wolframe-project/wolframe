@@ -2,7 +2,7 @@ import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import * as Y from 'yjs';
 import { addText, files } from '../src/lib/project.ts';
-import { copies, dropCopy, openDoc, sendLeft, type Sync } from '../src/lib/sync.ts';
+import { copies, disown, dropCopy, openDoc, sendLeft, type Sync } from '../src/lib/sync.ts';
 
 /** Repeatable randomness. */
 const random = (seed: number) => () => {
@@ -408,6 +408,36 @@ describe('trouble', () => {
 		await again.close();
 		expect((await copies('ana')).some((c) => c.id === id)).toBe(false);
 	});
+	test('a document that moved into a team is nobody’s own any more, open or closed', async () => {
+		for (const open_ of [true, false]) {
+			const server = new Fake();
+			const id = fresh();
+			const s = await open(server, id);
+			await saved(s);
+			if (open_) server.tell('meta', { owner: 'team:x' });
+			await s.close();
+			if (!open_) await disown('ana', [{ id, owner: 'team:x' }]);
+			server.trouble = () => 404;
+			const again = await open(server, id);
+			await until(() => again.status === 'refused');
+			expect(again.unsent).toBe(false);
+			await again.close();
+			expect((await copies('ana')).some((c) => c.id === id)).toBe(false);
+		}
+	});
+	test('who could only read last time can only read until the server says otherwise', async () => {
+		const server = new Fake();
+		server.role = 'read';
+		const id = fresh();
+		const s = await open(server, id);
+		await saved(s);
+		await s.close();
+		server.trouble = () => 'lost';
+		const again = await open(server, id);
+		await until(() => again.status === 'offline');
+		expect([again.role, again.onlyReads]).toEqual([null, true]);
+		await again.close();
+	});
 	test('the copy is deleted under an open tab: typing goes on and is sent', async () => {
 		const server = new Fake();
 		const id = fresh();
@@ -655,11 +685,26 @@ describe('others in the document', () => {
 		await until(() => server.cursors.length === 2);
 		expect(server.cursors[1]).toMatchObject({ file: 'f2', cursor: null });
 	});
+	const bad = (client: number, clock: number) => ({
+		anchor: { item: { client, clock } },
+		head: { item: { client, clock } }
+	});
+	test('another file is told also if there is no cursor in it and an edit is on its way', async () => {
+		const server = new Fake();
+		const s = await open(server, fresh());
+		await saved(s);
+		server.tell('here', bob);
+		await until(() => server.cursors.length === 1);
+		text(s).insert(0, 'x');
+		s.here.open('picture');
+		await until(() => server.cursors.length === 2);
+		expect(server.cursors[1]).toMatchObject({ file: 'picture', cursor: null });
+	});
 	test('a cursor that makes no sense is left out', async () => {
 		const server = new Fake();
 		const s = await open(server, fresh());
 		await saved(s);
-		for (const cursor of ['x', 5, {}, { anchor: 1, head: { type: 'no' } }])
+		for (const cursor of ['x', 5, {}, { anchor: 1, head: { type: 'no' } }, bad(-1, 0), bad(5, -1)])
 			server.tell('here', { ...bob, cursor });
 		expect(s.here.getStates().get(7)!.cursor).toBeNull();
 	});

@@ -10,14 +10,16 @@ type Change = { added: number[]; updated: number[]; removed: number[] };
 export type Someone = { user: string; display: string; color: number };
 
 /** Somebody else's browser made it: it has to be read before it is used. */
-function read(c: unknown): Cursor | null {
+function read(c: unknown, doc: Y.Doc): Cursor | null {
 	const one = (p: unknown) => {
 		const { tname, item, type } = p as { tname?: unknown; item?: unknown; type?: unknown };
 		const id = (x: unknown) =>
-			Number.isSafeInteger((x as Y.ID).client) && Number.isSafeInteger((x as Y.ID).clock);
+			[(x as Y.ID).client, (x as Y.ID).clock].every((n) => Number.isSafeInteger(n) && n >= 0);
 		if (![item, type].every((x) => x === undefined || x === null || id(x))) throw new Error();
 		if (typeof tname === 'string' || !(item ?? type)) throw new Error(); // ours never are
-		return Y.createRelativePositionFromJSON(p);
+		const at = Y.createRelativePositionFromJSON(p);
+		Y.createAbsolutePositionFromRelativePosition(at, doc); // throws here instead of in the editor
+		return at;
 	};
 	try {
 		const { anchor, head } = c as { anchor: unknown; head: unknown };
@@ -104,7 +106,7 @@ export class Here {
 				color,
 				colorLight: `color-mix(in srgb, ${color} 22%, transparent)`
 			},
-			cursor: read(t.cursor)
+			cursor: read(t.cursor, this.doc)
 		});
 		return true;
 	}

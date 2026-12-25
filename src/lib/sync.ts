@@ -74,6 +74,23 @@ export async function copies(user: string): Promise<{ id: string; dirty: boolean
 		}))
 	);
 }
+/** Documents that were the user's own and aren't any more (moved into a team): their copies in this
+ *  browser must not be taken for the last ones (see `#orphaned`). */
+export async function disown(user: string, docs: { id: string; owner: string }[]) {
+	const all = await databases();
+	for (const { id, owner } of docs) {
+		const name = prefix(user) + id;
+		if (owner === user || !all.includes(name)) continue;
+		const db = await result(indexedDB.open(name));
+		try {
+			if (!db.objectStoreNames.contains('custom')) continue;
+			const store = db.transaction('custom', 'readwrite').objectStore('custom');
+			if ((await result(store.get('role'))) === 'owner') await result(store.put('admin', 'role'));
+		} finally {
+			db.close();
+		}
+	}
+}
 export async function dropCopy(user: string, id: string) {
 	for (const k of lastKeys(`${prefix(user)}${id}:`)) localStorage.removeItem(k);
 	await clearDocument(prefix(user) + id);
@@ -146,6 +163,8 @@ export class Sync {
 	#retryTimer: ReturnType<typeof setTimeout> | undefined;
 	#firstPending = 0;
 	#cursorTimer: ReturnType<typeof setTimeout> | undefined;
+	/** The others don't know yet where we are. */
+	#due = false;
 	#working: Promise<void> | null = null;
 	#again = false;
 	#closed = false;
@@ -183,6 +202,11 @@ export class Sync {
 	get role() {
 		this.#subscribe();
 		return this.#role;
+	}
+	/** Also before the server has answered, if it was so the last time. */
+	get onlyReads() {
+		this.#subscribe();
+		return (this.#role ?? this.#remembered) === 'read';
 	}
 	/** There is something to show: a copy, or the server's answer. */
 	get ready() {
@@ -301,7 +325,8 @@ export class Sync {
 		this.#cursorTimer = setTimeout(() => {
 			this.#cursorTimer = undefined;
 			if (this.here.alone || this.#closed || !this.#events) return;
-			if (this.#pending.length) return; // `#push` comes back to it
+			this.#due = this.#pending.length > 0;
+			if (this.#due) return; // `#push` comes back to it
 			const body = JSON.stringify({
 				client: this.client,
 				cursor: this.here.cursor,
@@ -378,11 +403,7 @@ export class Sync {
 		if (this.#closed) return;
 		Y.applyUpdate(this.doc, Uint8Array.fromBase64(s.update), this);
 		this.#role = s.role;
-		const role = s.role === 'owner' && !s.own ? 'admin' : s.role;
-		if (role !== this.#remembered) {
-			this.#remembered = role;
-			this.#write((c) => c.set('role', role));
-		}
+		this.#remember(s.role === 'owner' && !s.own ? 'admin' : s.role);
 		this.#serverSv = Uint8Array.fromBase64(s.sv);
 		// the server knows less than it did (restored from a backup), or less than we do
 		if (s.seq < this.#seq || this.#ahead()) this.#full = true;
@@ -391,6 +412,11 @@ export class Sync {
 		// nothing of ours can be missing for someone who could never write
 		if (s.role === 'read' && !this.unsent) this.#full = false;
 		this.#listen();
+	}
+	#remember(role: string) {
+		if (role === this.#remembered) return;
+		this.#remembered = role;
+		this.#write((c) => c.set('role', role));
 	}
 	#ahead() {
 		const theirs = Y.decodeStateVector(this.#serverSv!);
@@ -426,7 +452,11 @@ export class Sync {
 			if (was) this.#moved();
 		});
 		on('gone', (n) => this.here.remove(n));
-		on('meta', () => this.onmeta());
+		on('meta', (now: { owner: string } | null) => {
+			// moved into a team
+			if (now && now.owner !== this.user && this.#remembered === 'owner') this.#remember('admin');
+			this.onmeta();
+		});
 		// The stream ends every few minutes. Asking for the state instead of letting the browser
 		// reconnect tells us why, if it doesn't work.
 		es.addEventListener('error', () => es === this.#events && this.#relisten());
@@ -467,7 +497,7 @@ export class Sync {
 		this.#firstPending = Date.now();
 		if (full) this.#full = this.#orphan = false;
 		if (!this.#pending.length) this.#unmark();
-		if (this.here.cursor) this.#moved();
+		if (this.#due) this.#moved();
 	}
 
 	/** Brings both sides together; only one at a time. */

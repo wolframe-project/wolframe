@@ -135,6 +135,10 @@ await run([
 			await button(page, 'Share…').click();
 			await dialog(page).getByText('Send them the link yourself').waitFor();
 			await dialog(page).getByLabel('User name').fill('be');
+			// something else happens meanwhile
+			await app.as(`/api/doc/${id}`, json('PATCH', { title: `Shared ${kind(page)} ` }));
+			await page.waitForTimeout(300);
+			equal(await dialog(page).getByLabel('User name').inputValue(), 'be');
 			await page.getByRole('option', { name: /ben/ }).click();
 			await shot(page, 'share');
 			await button(page, 'Add').click();
@@ -332,16 +336,23 @@ await run([
 			await settled(zoe);
 			deepEqual(await problems(zoe), []);
 
+			// not before it is known who is left out
+			app.blocked.set(`${id}/package/effect?who=own`, 502);
 			await button(page, 'Where it can be used').click();
 			await item(page, /^My documents/).click();
+			await page.waitForTimeout(400);
+			ok(await button(page, 'Allow only my documents').isDisabled());
+			app.blocked.delete(`${id}/package/effect?who=own`);
 			await dialog(page).getByText('1 document outside uses it').waitFor();
 			await dialog(page).getByRole('link', { name: 'Untitled' }).waitFor();
 			await shot(page, 'narrow');
 			await button(page, 'Allow only my documents').click();
 			await dialog(page).getByText('already keep it').waitFor();
-			await zoe.reload();
-			await settled(zoe);
-			deepEqual(await problems(zoe), []);
+			// also in a browser that never had it
+			const used = zoe.url().split('/d/')[1];
+			const fresh = await as(page, app, 'zoe', `/d/${used}`);
+			await settled(fresh);
+			deepEqual(await problems(fresh), []);
 			// not in another one
 			const made = await app.server.as('zoe')('/api/doc', json('POST', { team: t.id }));
 			await zoe.goto(`${app.urlOf('zoe')}/d/${((await made.json()) as { id: string }).id}`);

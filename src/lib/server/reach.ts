@@ -87,6 +87,8 @@ export const uses = (doc: string, name: string, version: string) =>
 		.query('SELECT 1 FROM uses WHERE doc = ? AND name = ? AND version = ?')
 		.get(doc, name, version);
 export const noteUse = (doc: string, name: string, version: string) =>
+	// (open documents ask every few seconds)
+	uses(doc, name, version) ||
 	db.run('INSERT OR IGNORE INTO uses (doc, name, version) VALUES (?, ?, ?)', [doc, name, version]);
 export const usersOf = (name: string) =>
 	db

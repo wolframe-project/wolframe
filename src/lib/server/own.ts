@@ -152,6 +152,9 @@ export function archive(
 	const found = workingCopy(user, name, version);
 	if (!found) return null;
 	const { doc, deleted } = found;
+	// kept when it is released (see `dropUses`)
+	if (where.doc && where.doc !== doc && access(user, where.doc) !== 'read')
+		noteUse(where.doc, name, version);
 	const files = async () => packed(doc);
 	return {
 		live: `${doc}-${state(doc).seq}${deleted ? '-trash' : ''}`,
@@ -174,6 +177,22 @@ function digest(doc: string): string {
 		h.update(JSON.stringify([f.path, content]));
 	}
 	return h.digest('hex');
+}
+
+/** Can they open the package's document themselves? For a team: somebody in it. */
+const canOpen = (owner: string, home: string) =>
+	owner.startsWith(TEAM)
+		? db
+				.query<{ user: string }, [string]>('SELECT user FROM team_members WHERE team = ?')
+				.all(owner.slice(TEAM.length))
+				.some((m) => !!access(m.user, home))
+		: !!access(owner, home);
+/** At the release: a document that has used the version before keeps it, unless its people have lost
+ *  the package's document meanwhile. They would get what was written since. */
+function dropUses(name: string, version: string, home: string) {
+	for (const u of usersOf(name))
+		if (u.version === version && !canOpen(u.owner, home))
+			db.run('DELETE FROM uses WHERE doc = ? AND name = ? AND version = ?', [u.doc, name, version]);
 }
 
 /** Freezes the document as it is on the server. `version` is the one the user saw. Without `reach`
@@ -217,6 +236,8 @@ export async function release(
 			throw new Refused(`Another release was faster with ${m.name} ${version}.`);
 		}
 		if (access(user, doc) !== 'owner') throw new Refused('Only the owner can release it.');
+		// its name comes from its owner, and that may be another one now
+		if (nameOf(doc, m) !== name) throw new Refused('The document was moved meanwhile.');
 		if (reach) checkReach(ownerOf(doc), reach);
 		const to = reach ?? reachOf(name) ?? OWN;
 		db.run('INSERT OR REPLACE INTO packages (name, doc, reach) VALUES (?, ?, ?)', [
@@ -225,6 +246,7 @@ export async function release(
 			to.who
 		]);
 		saveReach(name, to);
+		dropUses(name, version, doc);
 		db.run(
 			`INSERT INTO releases (name, version, by, at, blob, doc, seq, data, digest)
 			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -292,18 +314,26 @@ export function setReach(user: string, doc: string, reach: Reach) {
 	saveReach(name, reach);
 }
 
+/** Only the files that can import something. Pictures aren't read: one that is lost does no harm. */
+const texts = (doc: string): Packed[] =>
+	filesOf(doc).flatMap((f) =>
+		f.text ? [{ path: f.path, bytes: new TextEncoder().encode(f.text.toString()) }] : []
+	);
 /** All packages of our own that these files need, also through others, as this user finds them. */
-async function needed(user: string, files: Packed[], where: Where) {
+async function needed(user: string, files: Packed[]) {
 	const seen = new Map<string, { name: string; version: string }>();
 	async function follow(from: Packed[]) {
 		for (const p of importsIn(from)) {
 			const spec = `@${p.name}:${p.version}`;
 			if (seen.has(spec)) continue;
 			seen.set(spec, p);
-			const all = releaseOf(p.name, p.version)
-				? await releasedFiles(p.name, p.version)
-				: await ownFiles(user, p.name, p.version, where);
-			if (all) await follow(all);
+			const working = releaseOf(p.name, p.version) ? null : workingCopy(user, p.name, p.version);
+			try {
+				if (working) await follow(texts(working.doc));
+				else if (releaseOf(p.name, p.version)) await follow(await releasedFiles(p.name, p.version));
+			} catch (e) {
+				console.error(`${spec} can't be read`, e);
+			}
 		}
 	}
 	await follow(files);
@@ -317,9 +347,14 @@ export async function catchUpUses() {
 	if (db.query('SELECT 1 FROM releases LIMIT 1').get())
 		for (const { id, owner } of db
 			.query<{ id: string; owner: string }, []>('SELECT id, owner FROM documents')
-			.all())
-			for (const { name, version } of (await needed(owner, packed(id), {})).values())
-				if (releaseOf(name, version)) noteUse(id, name, version);
+			.all()) {
+			try {
+				for (const { name, version } of (await needed(owner, texts(id))).values())
+					if (releaseOf(name, version)) noteUse(id, name, version);
+			} catch (e) {
+				console.error(`what ${id} uses can't be read`, e);
+			}
+		}
 	db.run('PRAGMA user_version = 3');
 }
 
@@ -334,7 +369,8 @@ export type Effect = {
 	/** What it imports that can't be used everywhere it could. */
 	needs: {
 		spec: string;
-		released: boolean;
+		/** Null: somebody else's, that can't be used here. It isn't said whether it exists. */
+		released: boolean | null;
 		/** Released, but only for the documents of this package's owner. */
 		own: boolean;
 	}[];
@@ -346,16 +382,22 @@ export async function effect(user: string, doc: string, reach: Reach): Promise<E
 	const owner = ownerOf(doc);
 	const m = manifest(filesOf(doc));
 	const name = m && !('fault' in m) ? nameOf(doc, m) : null;
-	const old = name && holder(name) === doc ? reachOf(name) : null;
+	const mine = !!name && (holder(name) ?? doc) === doc;
+	const old = mine ? reachOf(name) : null;
 	const left: Effect['left'] = { docs: [], more: 0, versions: [] };
-	if (name && old) {
+	if (name && mine) {
 		const out = Map.groupBy(
-			usersOf(name).filter((u) => reaches(owner, old, u.owner) && !reaches(owner, reach, u.owner)),
+			usersOf(name).filter(
+				(u) =>
+					// before the first release: whoever uses the document as it is
+					(old ? reaches(owner, old, u.owner) : canOpen(u.owner, doc)) &&
+					!reaches(owner, reach, u.owner)
+			),
 			(u) => u.doc
 		);
 		for (const [id, used] of out) {
 			// (it may have been taken out of the text since)
-			const now = await needed(user, packed(id), {});
+			const now = await needed(user, texts(id));
 			const versions = used.map((u) => u.version).filter((v) => now.has(`@${name}:${v}`));
 			if (!versions.length) continue;
 			left.versions = [...new Set([...left.versions, ...versions])];
@@ -364,11 +406,13 @@ export async function effect(user: string, doc: string, reach: Reach): Promise<E
 			else left.more++;
 		}
 	}
-	const needs = importsIn(packed(doc)).flatMap((p): Effect['needs'] => {
+	const needs = importsIn(texts(doc)).flatMap((p): Effect['needs'] => {
 		const spec = `@${p.name}:${p.version}`;
 		const maker = makerOf(p.name);
 		if (!maker || p.name === name) return [];
 		const released = !!releaseOf(p.name, p.version);
+		if (maker !== owner && !(released && usable(user, p.name, p.version, { doc })))
+			return [{ spec, released: null, own: false }];
 		if (!released)
 			return maker === owner && reach.who === 'own' ? [] : [{ spec, released, own: false }];
 		const theirs = reachOf(p.name) ?? OWN;
@@ -378,7 +422,7 @@ export async function effect(user: string, doc: string, reach: Reach): Promise<E
 				: theirs.who === 'public' || (reach.who === 'own' && reaches(maker, theirs, owner));
 		return enough ? [] : [{ spec, released, own: maker === owner && theirs.who === 'own' }];
 	});
-	return { left, needs, less: !!old && !covers(reach, old) };
+	return { left, needs, less: old ? !covers(reach, old) : left.docs.length + left.more > 0 };
 }
 
 /** Packages this document needs that aren't released, so that not everybody who can open it gets them. */
@@ -392,7 +436,7 @@ export async function unreleased(user: string, doc: string): Promise<string[]> {
 		.all({ $doc: doc, $owner: owner })
 		.map((r) => r.user);
 	const out: string[] = [];
-	for (const [spec, { name, version }] of await needed(user, packed(doc), { doc })) {
+	for (const [spec, { name, version }] of await needed(user, texts(doc))) {
 		if (releaseOf(name, version)) continue;
 		const home = workingCopy(user, name, version)?.doc;
 		if (!home || home === doc) continue;

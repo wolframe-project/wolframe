@@ -333,3 +333,23 @@ describe('where a package may be used', () => {
 		expect((await get('bob')).status).toBe(403);
 	});
 });
+
+test('somebody removed while their request is still arriving changes nothing', async () => {
+	const id = await make('ann');
+	await ask('ann', `/api/doc/${id}/member/bob`, json('PUT', { role: 'write' }));
+	let send!: () => void;
+	const rest = new Promise<void>((ok) => (send = ok));
+	const body = new ReadableStream({
+		async start(c) {
+			c.enqueue(new TextEncoder().encode('{"title":'));
+			await rest;
+			c.enqueue(new TextEncoder().encode('"Bob"}'));
+			c.close();
+		}
+	});
+	const late = s.as('bob')(`/api/doc/${id}`, { method: 'PATCH', body });
+	await Bun.sleep(150);
+	await ask('ann', `/api/doc/${id}/member/bob`, json('DELETE'));
+	send();
+	expect((await late).status).toBe(404);
+});

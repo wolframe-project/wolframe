@@ -2,9 +2,10 @@
 import './setup.ts';
 import { beforeEach, describe, expect, test } from 'bun:test';
 import * as Y from 'yjs';
-import { addText, files, replaceFile } from '../src/lib/project.ts';
+import { addBlob, addText, files, replaceFile } from '../src/lib/project.ts';
 import { Refused } from '../src/lib/server/access.ts';
-import { db } from '../src/lib/server/db.ts';
+import { rmSync } from 'node:fs';
+import { blobPath, db } from '../src/lib/server/db.ts';
 import { append, copy, create, forget, purge, setDeleted, state } from '../src/lib/server/docs.ts';
 import {
 	archive,
@@ -21,6 +22,7 @@ import {
 import {
 	createTeam,
 	moveTo,
+	removeMember,
 	removeTeamMember,
 	setMember,
 	setTeamMember,
@@ -183,7 +185,33 @@ describe('who gets it through a document', () => {
 		expect([gets('ann', doc), gets('eve', doc)]).toEqual([true, false]);
 		setMember('ann', id, 'eve', 'read');
 		expect(gets('eve', doc)).toBe(true);
-		expect(db.query('SELECT 1 FROM uses').all()).toEqual([]);
+	});
+	test('what used it before the release keeps it, if its people can open the package', async () => {
+		const id = pack('ann');
+		for (const u of ['eve', 'dan']) setMember('ann', id, u, 'read');
+		const spec = 'ann/sheet:1.0.0';
+		const ours = using('ann', spec, teamKey(team));
+		const [eves, dans] = [using('eve', spec), using('dan', spec)];
+		for (const [u, d] of [
+			['ann', ours],
+			['eve', eves],
+			['dan', dans]
+		])
+			gets(u, d);
+		removeMember(id, 'dan');
+		// said before it is released
+		const { left, less } = await effect('ann', id, reach('own'));
+		expect([left.docs.map((d) => d.id), left.more, less]).toEqual([[ours], 1, true]);
+		await release('ann', id, '1.0.0');
+		expect([gets('ann', ours), gets('eve', eves), gets('dan', dans)]).toEqual([true, true, false]);
+		expect(gets('eve', create('eve', 'D'))).toBe(false); // a new one follows the reach
+	});
+	test('a document that moves while its release is packed: refused', async () => {
+		const id = pack('ann');
+		const slow = release('ann', id, '1.0.0').catch((e) => e);
+		moveTo('ann', id, teamKey(team));
+		expect(await slow).toBeInstanceOf(Refused);
+		expect(db.query('SELECT 1 FROM packages').all()).toEqual([]);
 	});
 	test('templates follow it', async () => {
 		await release('ann', pack('ann'), '1.0.0', reach('teams', team));
@@ -234,6 +262,18 @@ describe('what a document uses already, it keeps', () => {
 		const late = using('eve', 'ann/sheet:1.0.0');
 		await catchUpUses();
 		expect(gets('eve', late)).toBe(false);
+	});
+	test('a document with a lost picture, or a lost release, stops nothing', async () => {
+		const sheet = pack('ann');
+		const { blob } = await release('ann', sheet, '1.0.0', reach('public'));
+		const lost = create('eve', 'L', (d) => {
+			addText(d, 'main.typ', '#import "@ann/sheet:1.0.0"');
+			addBlob(d, 'a.png', 'a'.repeat(64));
+		});
+		rmSync(blobPath(blob));
+		db.run('PRAGMA user_version = 2');
+		await catchUpUses();
+		expect(db.query('SELECT doc FROM uses').all()).toEqual([{ doc: lost }]);
 	});
 	test('nothing is left of a document that is gone', async () => {
 		await release('ann', pack('ann'), '1.0.0');
@@ -297,6 +337,21 @@ describe('before it is changed', () => {
 		for (const r of [reach('teams', team, other), reach('all-teams'), reach('public')])
 			expect(await needs(r)).toEqual([colors, draft]);
 	});
+});
+
+test('whether somebody else’s release exists isn’t told', async () => {
+	await release('ann', pack('ann'), '1.0.0');
+	const ask = async (v: string) =>
+		(
+			await effect(
+				'eve',
+				pack('eve', 'mine', 'eve', '1.0.0', `#import "@ann/sheet:${v}"`),
+				reach('own')
+			)
+		).needs[0];
+	const [there, not] = [await ask('1.0.0'), await ask('2.0.0')];
+	expect({ ...there, spec: '' }).toEqual({ ...not, spec: '' });
+	expect(there.released).toBeNull();
 });
 
 describe('sharing a document that uses something unreleased', () => {

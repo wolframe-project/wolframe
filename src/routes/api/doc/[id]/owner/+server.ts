@@ -13,6 +13,7 @@ export const PUT: RequestHandler = async (event) => {
 	const user = need(event, 'owner');
 	refusable(() => moveTo(user, event.params.id, typeof team === 'string' ? teamKey(team) : user));
 	recheck();
-	tell(event.params.id, 'meta', null);
-	return Response.json(info(user, event.params.id));
+	const now = info(user, event.params.id)!;
+	tell(now.id, 'meta', { owner: now.owner });
+	return Response.json(now);
 };

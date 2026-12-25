@@ -35,19 +35,28 @@
 	let copied = $state(false);
 	let team = $state<string | null>(null);
 	const owner = $derived(doc?.role === 'owner');
-	const url = $derived(`/api/doc/${doc?.id}`);
+	const id = $derived(doc?.id);
+	const url = $derived(`/api/doc/${id}`);
+	// (`doc` is a new object after every change; that must not take away what is being typed)
 	$effect(() => {
 		all = null;
 		missing = [];
-		if (!doc) return;
-		void load();
+		if (id) void load();
+	});
+	$effect(() => {
+		if (!id) return;
 		if (owner)
 			api<string[]>('GET', `${url}/package-use`).then(
 				(m) => (missing = m),
 				() => {}
 			);
 	});
-	const load = () => attempt(async () => (all = await api<People>('GET', `${url}/member`)));
+	const load = () =>
+		attempt(async () => {
+			const of = id;
+			const now = await api<People>('GET', `${url}/member`);
+			if (of === id) all = now;
+		});
 	const at = (user: string) => `${url}/member/${encodeURIComponent(user)}`;
 	const set = async (user: string, role: 'write' | 'read') => {
 		const now = await attempt(() => api<People>('PUT', at(user), { role }));

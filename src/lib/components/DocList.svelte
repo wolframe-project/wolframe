@@ -102,8 +102,11 @@
 
 	const change = (fn: () => Promise<unknown>) =>
 		attempt(async () => {
-			await fn();
-			await lib.load();
+			try {
+				await fn();
+			} finally {
+				await lib.load(); // half of it may have worked
+			}
 		});
 
 	// ---- search ----
@@ -365,7 +368,9 @@
 	{/if}
 	<Menu.Root>
 		<Menu.Trigger>
-			{#snippet child({ props })}<Button {...props}><Plus />New</Button>{/snippet}
+			{#snippet child({ props })}<Button {...props} disabled={!lib.loaded}>
+					<Plus />New
+				</Button>{/snippet}
 		</Menu.Trigger>
 		<Menu.Content
 			align="end"

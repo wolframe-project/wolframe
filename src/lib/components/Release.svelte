@@ -49,8 +49,8 @@
 		});
 	});
 	const other = $derived(!same(reach, now));
-	/** Chosen teams, but none is chosen. */
-	const nowhere = $derived(reach.who === 'teams' && !reach.teams.length);
+	/** Chosen teams, but none is chosen; or it isn't known yet what the choice means. */
+	const nowhere = $derived((reach.who === 'teams' && !reach.teams.length) || !means);
 	const whose = $derived(ws.info?.team ? `admins of ${ws.info.ownerName}` : ws.info?.ownerName);
 
 	const anyway = $derived(errors || means?.needs.length ? ' anyway' : '');

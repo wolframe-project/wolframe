@@ -75,6 +75,7 @@
 		role="combobox"
 		aria-expanded={found.length > 0}
 		aria-controls="suggested"
+		aria-activedescendant={found[chosen] ? `suggested-${chosen}` : undefined}
 		autocomplete="off"
 		autocapitalize="off"
 		spellcheck={false}
@@ -96,6 +97,7 @@
 			{#each found as u, i (u.name)}
 				<button
 					role="option"
+					id="suggested-{i}"
 					tabindex="-1"
 					aria-selected={i === chosen}
 					class="flex min-h-10.5 w-full items-center gap-2.5 rounded-[7px] px-2.5 text-left hover:bg-muted aria-selected:bg-muted"

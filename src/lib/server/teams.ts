@@ -71,9 +71,24 @@ function person(name: string): string {
 /** Runs it, and takes it back if no admin is left. */
 const keepAdmin = (id: string, fn: () => void) =>
 	db.transaction(() => {
+		const hadKnown = !!db
+			.query(
+				`SELECT 1 FROM team_members m JOIN users u ON u.name = m.user
+				 WHERE m.team = ? AND m.role = 'admin'`
+			)
+			.get(id);
 		fn();
-		if (!db.query("SELECT 1 FROM team_members WHERE team = ? AND role = 'admin'").get(id))
+		const admins = db
+			.query<{ known: number }, [string]>(
+				`SELECT u.name IS NOT NULL known FROM team_members m LEFT JOIN users u ON u.name = m.user
+				 WHERE m.team = ? AND m.role = 'admin'`
+			)
+			.all(id);
+		if (!admins.length)
 			throw new Refused(`${nameOf(id)} needs an admin. Make somebody else one first.`);
+		// a name with a typo would leave nobody
+		if (hadKnown && !admins.some((a) => a.known))
+			throw new Refused(`${nameOf(id)} needs an admin who has signed in before.`);
 	})();
 
 /** `ns` is what its packages are called by: `@physics-lab/…`. */

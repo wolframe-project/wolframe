@@ -2,6 +2,7 @@
 	// Where a package may be used, and what it would mean to choose that.
 	import Check from '@lucide/svelte/icons/check';
 	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
+	import { toast } from 'svelte-sonner';
 	import { api, count } from '#lib/api.ts';
 	import type { Effect, Reach } from '#lib/server/own.ts';
 	import { reaches } from '#lib/reach.ts';
@@ -44,11 +45,23 @@
 		means = null;
 		if (value.who === 'teams' && !value.teams.length) return;
 		let old = false;
-		api<Effect>('GET', url).then(
-			(e) => !old && (means = e),
-			() => {}
-		);
-		return () => (old = true);
+		let again: ReturnType<typeof setTimeout>;
+		// nothing can be chosen before it is known who is left out
+		const ask = async (first = true) => {
+			try {
+				const e = await api<Effect>('GET', url);
+				if (!old) means = e;
+			} catch (e) {
+				if (old) return;
+				if (first) toast((e as Error).message);
+				again = setTimeout(() => ask(false), 3000);
+			}
+		};
+		void ask();
+		return () => {
+			old = true;
+			clearTimeout(again);
+		};
 	});
 	const n = $derived(means ? means.left.docs.length + means.left.more : 0);
 	const and = (l: string[]) => new Intl.ListFormat('en-GB').format(l);
@@ -127,10 +140,12 @@
 {/if}
 {#each means?.needs ?? [] as p (p.spec)}
 	<Note icon={TriangleAlert}>
-		It imports {p.spec}, which {!p.released
-			? "isn't released"
-			: p.own
-				? `can only be used in ${ofTeam ? "the team's" : 'your'} documents`
-				: 'can be used in fewer documents'}. Elsewhere, {name} will show an error.
+		It imports {p.spec}, which {p.released === null
+			? "isn't released or can't be used here"
+			: !p.released
+				? "isn't released"
+				: p.own
+					? `can only be used in ${ofTeam ? "the team's" : 'your'} documents`
+					: 'can be used in fewer documents'}. Elsewhere, {name} will show an error.
 	</Note>
 {/each}

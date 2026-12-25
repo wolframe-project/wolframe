@@ -44,6 +44,11 @@ const why = (fn: () => unknown) => {
 	}
 	throw new Error('not refused');
 };
+/** Somebody who has signed in before. */
+const seen = (...names: string[]) => {
+	for (const n of names)
+		db.run("INSERT OR IGNORE INTO users (name, display, seen) VALUES (?, ?, '')", [n, n]);
+};
 /** ann is the admin, wim writes, rea reads. */
 function lab() {
 	const id = createTeam('ann', 'Physics lab', 'physics-lab');
@@ -152,10 +157,17 @@ describe('teams', () => {
 	});
 	test('one admin is always left', () => {
 		const t = lab();
+		seen('ann', 'wim');
 		const last = 'Physics lab needs an admin. Make somebody else one first.';
 		expect(why(() => removeTeamMember('ann', t, 'ann'))).toBe(last);
 		expect(why(() => setTeamMember('ann', t, 'ann', 'write'))).toBe(last);
 		setTeamMember('ann', t, 'wim', 'admin');
+		// a name with a typo, that nobody will ever sign in with
+		setTeamMember('ann', t, 'wimm', 'admin');
+		setTeamMember('ann', t, 'wim', 'write');
+		expect(why(() => removeTeamMember('ann', t, 'ann'))).toMatch(/has signed in/);
+		setTeamMember('ann', t, 'wim', 'admin');
+		removeTeamMember('ann', t, 'wimm');
 		removeTeamMember('ann', t, 'ann');
 		expect(why(() => removeTeamMember('wim', t, 'wim'))).toBe(last);
 	});

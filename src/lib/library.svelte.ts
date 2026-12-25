@@ -1,5 +1,7 @@
 // The user's documents and folders, and those of their teams.
+import { page } from '$app/state';
 import { api, attempt } from './api.ts';
+import { disown } from './sync.ts';
 import { prefs } from './prefs.svelte.ts';
 import type { DocInfo } from './server/docs.ts';
 import type { Folder } from './server/folders.ts';
@@ -20,13 +22,21 @@ export class Library {
 	teams = $state.raw<Team[]>([]);
 	loaded = $state(false);
 
+	#asked = 0;
+	#disowned = new Set<string>();
 	load = () =>
 		attempt(async () => {
+			const n = ++this.#asked;
 			const r = await api<{ docs: DocInfo[]; folders: Folder[]; teams: Team[] }>('GET', '/api/doc');
+			if (n !== this.#asked) return; // a newer answer is on its way
 			this.docs = r.docs;
 			this.folders = r.folders;
 			this.teams = r.teams;
 			this.loaded = true;
+			// a team's admin has the owner's role: those may have been the user's own before
+			const moved = r.docs.filter((d) => d.team && d.role === 'owner' && !this.#disowned.has(d.id));
+			for (const d of moved) this.#disowned.add(d.id);
+			void disown(page.data.user.name, moved).catch(console.error);
 		});
 
 	/** Not in the trash. */
