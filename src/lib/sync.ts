@@ -4,6 +4,8 @@
 import { createSubscriber } from 'svelte/reactivity';
 import { clearDocument, IndexeddbPersistence } from 'y-indexeddb';
 import * as Y from 'yjs';
+import { Here } from './here.ts';
+import type { Tab } from './server/here.ts';
 
 export type Status = 'saved' | 'saving' | 'offline' | 'signin' | 'refused';
 type Net = {
@@ -15,6 +17,10 @@ type Net = {
 
 const WAIT = 300;
 const WAIT_AT_MOST = 2000;
+/** The same while others have the document open. */
+const WAIT_TOGETHER = 80;
+const WAIT_TOGETHER_AT_MOST = 250;
+const CURSOR = 80;
 const RETRY_AT_MOST = 30_000;
 /** A stream that ends sooner than this counts as failed. */
 const STREAM_LIVES = 5000;
@@ -106,8 +112,13 @@ export class Sync {
 	readonly loaded: Promise<void>;
 	/** This tab: the server doesn't send its own edits back. */
 	readonly client = crypto.randomUUID();
+	/** The others who have it open. */
+	readonly here: Here;
+	/** Its title, main file or owner changed. */
+	onmeta = () => {};
 	#role: 'owner' | 'write' | 'read' | null = null;
-	/** The role at the last answer, also of an earlier opening. */
+	/** The role at the last answer, also of an earlier opening; `admin` for the owner's role in a
+	 *  document that belongs to a team. */
 	#remembered: string | null = null;
 	#stored = true;
 	#reached = false;
@@ -134,6 +145,7 @@ export class Sync {
 	#sendTimer: ReturnType<typeof setTimeout> | undefined;
 	#retryTimer: ReturnType<typeof setTimeout> | undefined;
 	#firstPending = 0;
+	#cursorTimer: ReturnType<typeof setTimeout> | undefined;
 	#working: Promise<void> | null = null;
 	#again = false;
 	#closed = false;
@@ -149,6 +161,7 @@ export class Sync {
 		readonly id: string,
 		readonly net: Net
 	) {
+		this.here = new Here(this.doc, user, () => this.#moved());
 		this.loaded = this.#load();
 		this.doc.on('update', this.#onUpdate);
 		if (typeof window !== 'undefined') {
@@ -276,8 +289,29 @@ export class Sync {
 		this.#update();
 		clearTimeout(this.#sendTimer);
 		const { tempo } = this.net;
-		const left = this.#firstPending + WAIT_AT_MOST * tempo - Date.now();
-		this.#sendTimer = setTimeout(this.#kick, Math.max(0, Math.min(WAIT * tempo, left)));
+		const [wait, atMost] = this.here.alone
+			? [WAIT, WAIT_AT_MOST]
+			: [WAIT_TOGETHER, WAIT_TOGETHER_AT_MOST];
+		const left = this.#firstPending + atMost * tempo - Date.now();
+		this.#sendTimer = setTimeout(this.#kick, Math.max(0, Math.min(wait * tempo, left)));
+	};
+	/** The cursor goes to the others, but not before the text it stands in: they couldn't place it. */
+	#moved = () => {
+		if (this.#cursorTimer || this.here.alone || this.#closed) return;
+		this.#cursorTimer = setTimeout(() => {
+			this.#cursorTimer = undefined;
+			if (this.here.alone || this.#closed || !this.#events) return;
+			if (this.#pending.length) return; // `#push` comes back to it
+			const body = JSON.stringify({ client: this.client, cursor: this.here.cursor });
+			this.net
+				.fetch(`/api/doc/${this.id}/here`, {
+					method: 'POST',
+					redirect: 'manual',
+					body,
+					headers: { 'content-type': 'application/json' }
+				})
+				.catch(() => {});
+		}, CURSOR * this.net.tempo);
 	};
 	/** Leaving the tab may be the last thing that happens to it. */
 	#onVisibility = () => {
@@ -340,9 +374,10 @@ export class Sync {
 		if (this.#closed) return;
 		Y.applyUpdate(this.doc, Uint8Array.fromBase64(s.update), this);
 		this.#role = s.role;
-		if (s.role !== this.#remembered) {
-			this.#remembered = s.role;
-			this.#write((c) => c.set('role', s.role));
+		const role = s.role === 'owner' && !s.own ? 'admin' : s.role;
+		if (role !== this.#remembered) {
+			this.#remembered = role;
+			this.#write((c) => c.set('role', role));
 		}
 		this.#serverSv = Uint8Array.fromBase64(s.sv);
 		// the server knows less than it did (restored from a backup), or less than we do
@@ -378,6 +413,16 @@ export class Sync {
 			this.#full = true;
 			this.#relisten();
 		});
+		const on = (event: string, fn: (data: never) => void) =>
+			es.addEventListener(event, (e) => es === this.#events && fn(JSON.parse(e.data) as never));
+		on('who', (all) => (this.here.reset(all), this.#moved()));
+		on('here', (tab: Tab) => {
+			const was = this.here.alone;
+			this.here.set(tab);
+			if (was) this.#moved();
+		});
+		on('gone', (n) => this.here.remove(n));
+		on('meta', () => this.onmeta());
 		// The stream ends every few minutes. Asking for the state instead of letting the browser
 		// reconnect tells us why, if it doesn't work.
 		es.addEventListener('error', () => es === this.#events && this.#relisten());
@@ -418,6 +463,7 @@ export class Sync {
 		this.#firstPending = Date.now();
 		if (full) this.#full = this.#orphan = false;
 		if (!this.#pending.length) this.#unmark();
+		if (this.here.cursor) this.#moved();
 	}
 
 	/** Brings both sides together; only one at a time. */
@@ -443,13 +489,14 @@ export class Sync {
 				if (!(e instanceof Trouble)) console.error(e);
 				this.#trouble = e instanceof Trouble ? e.status : 'offline';
 				this.#again = false;
+				this.here.reset([]);
 				if (this.#trouble === 'refused') this.#orphaned();
 				this.#later(this.#fails++);
 			}
 			this.#update();
 		}
 	}
-	/** Nobody takes a document from its owner: the server has lost it (restored from a backup), and
+	/** Nobody takes a document from its owner (an admin of a team isn't one): the server has lost it (restored from a backup), and
 	 *  this copy may be the last one. */
 	#orphaned() {
 		if (this.#remembered !== 'owner' || this.#orphan || !this.doc.getMap('files').size) return;
@@ -485,6 +532,7 @@ export class Sync {
 		this.#closed = true;
 		clearTimeout(this.#sendTimer);
 		clearTimeout(this.#retryTimer);
+		clearTimeout(this.#cursorTimer);
 		this.#events?.close();
 		this.#events = null;
 		this.doc.off('update', this.#onUpdate);

@@ -1,0 +1,117 @@
+// The others who have the document open. Has what `yCollab` wants from an "awareness"; what travels is
+// decided here and in `sync.ts`: names come from the server, and nothing is sent to nobody.
+import { createSubscriber } from 'svelte/reactivity';
+import * as Y from 'yjs';
+import type { Tab } from './server/here.ts';
+
+type Cursor = { anchor: Y.RelativePosition; head: Y.RelativePosition };
+type State = { user?: { name: string; color: string; colorLight: string }; cursor: Cursor | null };
+type Change = { added: number[]; updated: number[]; removed: number[] };
+export type Someone = { user: string; display: string; color: number };
+
+/** Somebody else's browser made it: it has to be read before it is used. */
+function read(c: unknown): Cursor | null {
+	const one = (p: unknown) => {
+		const { tname, item, type } = p as { tname?: unknown; item?: unknown; type?: unknown };
+		const id = (x: unknown) =>
+			Number.isSafeInteger((x as Y.ID).client) && Number.isSafeInteger((x as Y.ID).clock);
+		if (![item, type].every((x) => x === undefined || x === null || id(x))) throw new Error();
+		if (typeof tname === 'string' || !(item ?? type)) throw new Error(); // ours never are
+		return Y.createRelativePositionFromJSON(p);
+	};
+	try {
+		const { anchor, head } = c as { anchor: unknown; head: unknown };
+		return { anchor: one(anchor), head: one(head) };
+	} catch {
+		return null;
+	}
+}
+
+export class Here {
+	#tabs = new Map<number, Tab>();
+	#states = new Map<number, State>();
+	#mine: State = { cursor: null };
+	#listeners = new Set<(change: Change) => void>();
+	#update = () => {};
+	#subscribe = createSubscriber((update) => {
+		this.#update = update;
+		return () => (this.#update = () => {});
+	});
+
+	constructor(
+		readonly doc: Y.Doc,
+		private readonly me: string,
+		/** The own cursor moved. */
+		private readonly moved: () => void
+	) {}
+
+	/** Everybody else, each once. */
+	get people(): Someone[] {
+		this.#subscribe();
+		const by = new Map(
+			[...this.#tabs.values()].map(({ user, display, color }) => [user, { user, display, color }])
+		);
+		return [...by.values()];
+	}
+	get alone() {
+		return !this.#tabs.size;
+	}
+	get cursor() {
+		return this.#mine.cursor;
+	}
+
+	// ---- what the server says ----
+
+	reset(all: Tab[]) {
+		const removed = [...this.#tabs.keys()].filter((n) => !all.some((t) => t.n === n));
+		for (const n of removed) this.#drop(n);
+		this.#say({ added: [], updated: all.flatMap((t) => (this.#put(t) ? [t.n] : [])), removed });
+	}
+	set(t: Tab) {
+		if (this.#put(t)) this.#say({ added: [], updated: [t.n], removed: [] });
+	}
+	remove(n: number) {
+		if (!this.#tabs.has(n)) return;
+		this.#drop(n);
+		this.#say({ added: [], updated: [], removed: [n] });
+	}
+	#put(t: Tab): boolean {
+		if (t.user === this.me) return false;
+		const color = `var(--person-${t.color})`;
+		this.#tabs.set(t.n, t);
+		this.#states.set(t.n, {
+			user: {
+				name: t.display,
+				color,
+				colorLight: `color-mix(in srgb, ${color} 22%, transparent)`
+			},
+			cursor: read(t.cursor)
+		});
+		return true;
+	}
+	#drop(n: number) {
+		this.#tabs.delete(n);
+		this.#states.delete(n);
+	}
+	#say(change: Change) {
+		if (!change.updated.length && !change.removed.length) return;
+		for (const fn of [...this.#listeners]) fn(change);
+		this.#update();
+	}
+
+	// ---- for yCollab ----
+
+	getStates = () => this.#states;
+	getLocalState = () => this.#mine;
+	setLocalStateField(field: string, value: unknown) {
+		if (field !== 'cursor') return;
+		this.#mine = { cursor: value as Cursor | null };
+		this.moved();
+	}
+	on(_: 'change', fn: (change: Change) => void) {
+		this.#listeners.add(fn);
+	}
+	off(_: 'change', fn: (change: Change) => void) {
+		this.#listeners.delete(fn);
+	}
+}

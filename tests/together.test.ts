@@ -177,3 +177,86 @@ test('the state says whether the document is really the user’s own', async () 
 		['owner', false]
 	]);
 });
+
+describe('who is here', () => {
+	type Said = { event: string; data: unknown };
+	/** An open tab: what the stream says about people and the document. */
+	async function tab(user: string, id: string, client: string) {
+		const stop = new AbortController();
+		const r = await s.as(user)(`/api/doc/${id}/events?after=99&client=${client}`, {
+			signal: stop.signal
+		});
+		const said: Said[] = [];
+		void (async () => {
+			let rest = '';
+			for await (const chunk of r.body!.pipeThrough(new TextDecoderStream())) {
+				const parts = (rest + chunk).split('\n\n');
+				rest = parts.pop()!;
+				for (const p of parts) {
+					const [, event, data] = /^event: (who|here|gone|meta)\ndata: (.*)$/m.exec(p) ?? [];
+					if (event) said.push({ event, data: JSON.parse(data) });
+				}
+			}
+		})().catch(() => {});
+		const wait = async (event: string, ms = 2000) => {
+			for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(5)) {
+				const i = said.findIndex((x) => x.event === event);
+				if (i >= 0) return said.splice(i, 1)[0].data as never;
+			}
+			throw new Error(`no ${event} for ${user}`);
+		};
+		return { wait, said, leave: () => stop.abort() };
+	}
+	const at = { anchor: { item: 1 }, head: { item: 1 } };
+	const move = (user: string, id: string, client: string, cursor: unknown = at) =>
+		ask(user, `/api/doc/${id}/here`, json('POST', { client, cursor }));
+
+	test('coming, moving, leaving; the server says the name', async () => {
+		const id = await make('ann');
+		await ask('ann', `/api/doc/${id}/member/bob`, json('PUT', { role: 'read' }));
+		const ann = await tab('ann', id, 'tab-ann-1');
+		expect(await ann.wait('who')).toEqual([] as never);
+		const bob = await tab('bob', id, 'tab-bob-1');
+		const [a] = (await bob.wait('who')) as { n: number; user: string; color: number }[];
+		expect(a.user).toBe('ann');
+		const b = (await ann.wait('here')) as { n: number; user: string; color: number };
+		expect(b).toMatchObject({ user: 'bob', display: 'bob', cursor: null });
+		expect(b.color).not.toBe(a.color);
+		expect((await move('bob', id, 'tab-bob-1')).status).toBe(200);
+		expect(await ann.wait('here')).toEqual({ ...b, cursor: at } as never);
+		// not with somebody else's tab, and not without having come
+		await move('bob', id, 'tab-ann-1');
+		await move('bob', id, 'unknown-1');
+		expect((await move('eve', id, 'tab-bob-1')).status).toBe(404);
+		expect((await move('bob', id, 'tab-bob-1', 'x'.repeat(5000))).status).toBe(413);
+		await Bun.sleep(50);
+		expect(ann.said).toEqual([]);
+		expect(bob.said).toEqual([]);
+		bob.leave();
+		expect(await ann.wait('gone', 5000)).toBe(b.n as never);
+		ann.leave();
+	}, 10_000);
+	test('a stream that begins again right away is no coming and going', async () => {
+		const id = await make('ann');
+		await ask('ann', `/api/doc/${id}/member/bob`, json('PUT', { role: 'write' }));
+		const [ann, bob] = [await tab('ann', id, 'tab-ann-2'), await tab('bob', id, 'tab-bob-2')];
+		await ann.wait('here');
+		bob.leave();
+		await Bun.sleep(100);
+		const again = await tab('bob', id, 'tab-bob-2');
+		await Bun.sleep(3500);
+		expect(ann.said.filter((x) => x.event === 'gone')).toEqual([]);
+		// removed: gone at once
+		await ask('ann', `/api/doc/${id}/member/bob`, json('DELETE'));
+		await ann.wait('gone', 500);
+		again.leave();
+		ann.leave();
+	}, 10_000);
+	test('a new title is told to those who have it open', async () => {
+		const id = await make('ann');
+		const ann = await tab('ann', id, 'tab-ann-3');
+		await ask('ann', `/api/doc/${id}`, json('PATCH', { title: 'New' }));
+		await ann.wait('meta');
+		ann.leave();
+	});
+});

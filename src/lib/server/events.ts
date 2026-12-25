@@ -1,5 +1,6 @@
 // A document's edits as server-sent events.
-import { access } from './access.ts';
+import { access, type User } from './access.ts';
+import { join } from './here.ts';
 import { listen, state, updatesAfter, type Stored } from './docs.ts';
 
 const HEARTBEAT = 30_000;
@@ -19,7 +20,8 @@ export function recheck() {
 }
 const checks = new Set<() => void>();
 
-export function stream(id: string, user: string, after: number, client?: string): Response {
+export function stream(id: string, who: User, after: number, client?: string): Response {
+	const user = who.name;
 	const enc = new TextEncoder();
 	const role = access(user, id);
 	let close = () => {};
@@ -32,12 +34,14 @@ export function stream(id: string, user: string, after: number, client?: string)
 				say(`id: ${e.seq}\ndata: ${e.data.toBase64()}\n\n`);
 			};
 			const stop = listen(id, send);
+			let leave: ReturnType<typeof join> | undefined;
 			const beat = setInterval(() => (access(user, id) ? say(': \n\n') : close()), HEARTBEAT);
 			const end = setTimeout(() => close(), LIFETIME);
 			close = () => {
 				if (!open.delete(close)) return;
 				checks.delete(check);
 				stop();
+				leave?.(!access(user, id));
 				clearInterval(beat);
 				clearTimeout(end);
 				try {
@@ -53,6 +57,11 @@ export function stream(id: string, user: string, after: number, client?: string)
 			// more than there is: this server was restored from a backup
 			if (after > state(id).seq) say('event: resync\ndata: \n\n');
 			else for (const u of updatesAfter(id, after)) send(u);
+			// (closed meanwhile: `send` looks at the role)
+			if (client && open.has(close))
+				leave = join(id, who, client, (event, data) =>
+					say(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
+				);
 		},
 		cancel: () => close()
 	});

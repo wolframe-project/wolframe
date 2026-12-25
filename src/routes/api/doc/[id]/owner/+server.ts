@@ -1,6 +1,7 @@
 import { need } from '#lib/server/access.ts';
 import { info } from '#lib/server/docs.ts';
 import { recheck } from '#lib/server/events.ts';
+import { tell } from '#lib/server/here.ts';
 import { object, refusable } from '#lib/server/http.ts';
 import { moveTo, teamKey } from '#lib/server/teams.ts';
 import type { RequestHandler } from './$types';
@@ -12,5 +13,6 @@ export const PUT: RequestHandler = async (event) => {
 	const user = need(event, 'owner');
 	refusable(() => moveTo(user, event.params.id, typeof team === 'string' ? teamKey(team) : user));
 	recheck();
+	tell(event.params.id, 'meta', null);
 	return Response.json(info(user, event.params.id));
 };

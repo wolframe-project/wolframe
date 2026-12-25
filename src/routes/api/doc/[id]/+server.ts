@@ -2,6 +2,7 @@ import { error } from '@sveltejs/kit';
 import { need } from '#lib/server/access.ts';
 import { now } from '#lib/server/db.ts';
 import { info, setDeleted, setMeta } from '#lib/server/docs.ts';
+import { tell } from '#lib/server/here.ts';
 import { object, title } from '#lib/server/http.ts';
 import { recheck } from '#lib/server/events.ts';
 import type { RequestHandler } from './$types';
@@ -17,6 +18,7 @@ export const PATCH: RequestHandler = async (event) => {
 		title: b.title === undefined ? undefined : title(b.title, 'Untitled'),
 		main: b.main
 	});
+	tell(event.params.id, 'meta', null);
 	return Response.json(info(user, event.params.id));
 };
 

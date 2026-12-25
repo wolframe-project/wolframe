@@ -21,6 +21,10 @@ class Fake {
 	 *  answer is lost) or 'twice'. */
 	trouble: (method: string, path: string) => number | 'lost' | 'late' | 'twice' | null = () => null;
 	role = 'owner';
+	/** The document belongs to nobody but the user. */
+	own = true;
+	/** What was sent about cursors. */
+	cursors: unknown[] = [];
 	requests: string[] = [];
 
 	constructor() {
@@ -67,8 +71,13 @@ class Fake {
 				).toBase64(),
 				sv: Y.encodeStateVector(this.doc).toBase64(),
 				seq: this.log.length,
-				role: this.role
+				role: this.role,
+				own: this.own
 			});
+		}
+		if (u.pathname.endsWith('/here')) {
+			this.cursors.push({ ...JSON.parse(String(init.body)), after: this.log.length });
+			return Response.json({});
 		}
 		if (method === 'POST' && this.role === 'read') return new Response(null, { status: 403 });
 		let change: Uint8Array | null = null;
@@ -82,6 +91,10 @@ class Fake {
 		}
 		if (change) this.store(change, u.searchParams.get('client'));
 		return Response.json({ seq: change ? this.log.length : null });
+	}
+	tell(event: string, data: unknown) {
+		for (const s of this.streams)
+			s.dispatchEvent(new MessageEvent(event, { data: JSON.stringify(data) }));
 	}
 	cut() {
 		for (const s of [...this.streams]) s.fail();
@@ -380,6 +393,21 @@ describe('trouble', () => {
 		await back.close();
 		expect(await copies('ana')).toContainEqual({ id, dirty: false });
 	});
+	test('an admin taken out of a team loses the copy, they never owned the document', async () => {
+		const server = new Fake();
+		server.own = false;
+		const id = fresh();
+		const s = await open(server, id);
+		await saved(s);
+		expect(s.role).toBe('owner');
+		await s.close();
+		server.trouble = () => 404;
+		const again = await open(server, id);
+		await until(() => again.status === 'refused');
+		expect(again.unsent).toBe(false);
+		await again.close();
+		expect((await copies('ana')).some((c) => c.id === id)).toBe(false);
+	});
 	test('the copy is deleted under an open tab: typing goes on and is sent', async () => {
 		const server = new Fake();
 		const id = fresh();
@@ -555,5 +583,83 @@ describe('copies in the browser', () => {
 		} finally {
 			indexedDB.open = real;
 		}
+	});
+});
+
+describe('others in the document', () => {
+	const bob = { n: 7, user: 'bob', display: 'Bob', color: 1, cursor: null };
+	const cursor = (s: Sync, at: number) =>
+		s.here.setLocalStateField('cursor', {
+			anchor: Y.createRelativePositionFromTypeIndex(text(s), at),
+			head: Y.createRelativePositionFromTypeIndex(text(s), at)
+		});
+	test('alone, nothing is sent about cursors', async () => {
+		const server = new Fake();
+		const s = await open(server, fresh());
+		await saved(s);
+		server.tell('who', []);
+		cursor(s, 1);
+		text(s).insert(0, 'x');
+		await saved(s);
+		await Bun.sleep(20);
+		expect(server.cursors).toEqual([]);
+	});
+	test('as soon as somebody comes, they learn where the cursor is', async () => {
+		const server = new Fake();
+		const s = await open(server, fresh());
+		await saved(s);
+		cursor(s, 1);
+		server.tell('here', bob);
+		await until(() => server.cursors.length === 1);
+		expect(server.cursors[0]).toMatchObject({ client: s.client });
+		expect(s.here.people).toEqual([{ user: 'bob', display: 'Bob', color: 1 }]);
+		server.tell('gone', 7);
+		expect(s.here.people).toEqual([]);
+	});
+	test('a cursor goes out only after the text it stands in', async () => {
+		const server = new Fake();
+		const s = await open(server, fresh());
+		await saved(s);
+		server.tell('here', bob);
+		await until(() => server.cursors.length === 1);
+		text(s).insert(0, 'new ');
+		cursor(s, 4);
+		await until(() => server.cursors.length === 2);
+		expect((server.cursors[1] as { after: number }).after).toBe(2);
+	});
+	test('one person in two tabs is one; oneself in another tab is nobody', async () => {
+		const server = new Fake();
+		const s = await open(server, fresh());
+		await saved(s);
+		server.tell('who', [bob, { ...bob, n: 8 }, { ...bob, n: 9, user: 'ana' }]);
+		expect(s.here.people).toHaveLength(1);
+		expect([...s.here.getStates().keys()].sort()).toEqual([7, 8]);
+	});
+	test('a cursor that makes no sense is left out', async () => {
+		const server = new Fake();
+		const s = await open(server, fresh());
+		await saved(s);
+		for (const cursor of ['x', 5, {}, { anchor: 1, head: { type: 'no' } }])
+			server.tell('here', { ...bob, cursor });
+		expect(s.here.getStates().get(7)!.cursor).toBeNull();
+	});
+	test('title and main file changed by others: said', async () => {
+		const server = new Fake();
+		const s = await open(server, fresh());
+		await saved(s);
+		let told = 0;
+		s.onmeta = () => told++;
+		server.tell('meta', null);
+		expect(told).toBe(1);
+	});
+	test('nobody is shown while the connection is gone', async () => {
+		const server = new Fake();
+		const s = await open(server, fresh());
+		await saved(s);
+		server.tell('who', [bob]);
+		server.trouble = () => 'lost';
+		server.cut();
+		await until(() => s.status === 'offline');
+		expect(s.here.people).toEqual([]);
 	});
 });

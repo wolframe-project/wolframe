@@ -75,7 +75,8 @@ async function events(
 				const f = Object.fromEntries(
 					p.split('\n').map((l) => [l.split(':', 1)[0], l.slice(l.indexOf(':') + 1).trim()])
 				);
-				if (f.data !== undefined)
+				// (who else is here: together.test.ts)
+				if (f.data !== undefined && !['who', 'here', 'gone'].includes(f.event))
 					out.push({ event: f.event ?? 'message', id: Number(f.id), data: f.data });
 			}
 			if (out.length >= n) break;

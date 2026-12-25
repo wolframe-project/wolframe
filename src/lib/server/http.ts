@@ -17,8 +17,8 @@ export async function body(request: Request, max: number): Promise<Uint8Array> {
 }
 
 /** The JSON object in the body; no body counts as an empty one. */
-export async function object(request: Request): Promise<Record<string, unknown>> {
-	const text = await request.text();
+export async function object(request: Request, max = Infinity): Promise<Record<string, unknown>> {
+	const text = new TextDecoder().decode(await body(request, max));
 	try {
 		const v = text ? JSON.parse(text) : {};
 		if (v && typeof v === 'object' && !Array.isArray(v)) return v;
