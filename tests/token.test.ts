@@ -149,3 +149,32 @@ test('GET /api/picture: only of what the list shows', async () => {
 	expect((await pic(id.thesis, 'new')).status).toBe(404);
 	expect((await pic(id.thesis, 'anna')).status).toBe(404);
 });
+
+test('documents of a team: for its members, until they are taken out', async () => {
+	const json = (method: string, body: unknown) => ({
+		method,
+		body: JSON.stringify(body),
+		headers: { 'content-type': 'application/json' }
+	});
+	const team = (await (
+		await s.as('ben')('/api/team', json('POST', { name: 'Lab', ns: 'lab' }))
+	).json()) as { id: string };
+	const doc = await make('ben', 'Badgers');
+	const seen = async (user: string) =>
+		Promise.all(
+			[`/api/list?user=${user}`, `/api/search?q=badgers&user=${user}`].map(async (p) =>
+				((await (await ask(p)).json()) as { id: string }[]).some((d) => d.id === doc)
+			)
+		);
+	const member = `/api/team/${team.id}/member/cleo`;
+	await s.as('cleo')('/api/doc');
+	expect((await s.as('ben')(member, json('PUT', { role: 'read' }))).status).toBe(200);
+	expect(await seen('cleo')).toEqual([false, false]);
+	const moved = await s.as('ben')(`/api/doc/${doc}/owner`, json('PUT', { team: team.id }));
+	expect(moved.status).toBe(200);
+	await Bun.sleep(2500); // the search text is written after 2 s
+	expect(await seen('cleo')).toEqual([true, true]);
+	expect(await seen('new')).toEqual([false, false]);
+	expect((await s.as('ben')(member, json('DELETE', {}))).status).toBe(200);
+	expect(await seen('cleo')).toEqual([false, false]);
+}, 15_000);
