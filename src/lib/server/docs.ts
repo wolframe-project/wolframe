@@ -410,7 +410,7 @@ export function purge() {
 		db.transaction(() => {
 			for (const t of [
 				...['updates', 'snapshots', 'members', 'doc_blobs', 'fts', 'placed', 'pictures'],
-				'manifests'
+				...['manifests', 'uses']
 			])
 				db.run(`DELETE FROM ${t} WHERE doc = ?`, [id]);
 			db.run('DELETE FROM documents WHERE id = ?', [id]);

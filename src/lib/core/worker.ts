@@ -4,6 +4,7 @@ import init, { Core } from '../../../core/pkg/wolframe_core.js';
 import { FONTS } from '../fonts.ts';
 import type { Compiled } from './types.ts';
 
+let importer = ''; // the id of the document, which decides what it may import
 let missing = 0; // when a package last couldn't be fetched
 const live = new Map<string, string | null>(); // see `Compiled.live`
 const trash = new Map<string, Compiled['trash'][string]>();
@@ -18,7 +19,7 @@ Object.assign(globalThis, {
 			trash.delete(spec);
 		}
 		try {
-			x.open('GET', url, false);
+			x.open('GET', own && importer ? `${url}?doc=${importer}` : url, false);
 			x.responseType = 'arraybuffer';
 			x.send();
 			if (x.status === 200) {
@@ -50,6 +51,7 @@ const start = (async () => {
 start.catch(() => {}); // told to whoever asks first
 
 const ops = {
+	importFor: (doc: string) => void (importer = doc),
 	addFont: (data: Uint8Array) => core.addFont(data),
 	setFile: (path: string, data: Uint8Array) => core.setFile(path, data),
 	removeFile: (path: string) => core.removeFile(path),

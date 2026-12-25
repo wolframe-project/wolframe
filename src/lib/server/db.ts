@@ -74,6 +74,17 @@ db.run(`CREATE TABLE IF NOT EXISTS pictures (
 db.run('CREATE TABLE IF NOT EXISTS namespaces (name TEXT PRIMARY KEY, user TEXT NOT NULL UNIQUE)');
 // here and in `releases` with the namespace: `markus/sheet`
 db.run('CREATE TABLE IF NOT EXISTS packages (name TEXT PRIMARY KEY, doc TEXT NOT NULL)');
+// since round 4: where it may be used (`reach.ts`); what was released before is for everybody
+if (!db.query("SELECT 1 FROM pragma_table_info('packages') WHERE name = 'reach'").get())
+	db.run("ALTER TABLE packages ADD COLUMN reach TEXT NOT NULL DEFAULT 'public'");
+db.run(`CREATE TABLE IF NOT EXISTS package_teams (
+	name TEXT NOT NULL, team TEXT NOT NULL, PRIMARY KEY (name, team)
+)`);
+// releases that a document has used: it keeps them, whatever is changed about the package
+db.run(`CREATE TABLE IF NOT EXISTS uses (
+	doc TEXT NOT NULL, name TEXT NOT NULL, version TEXT NOT NULL, PRIMARY KEY (doc, name, version)
+)`);
+db.run('CREATE INDEX IF NOT EXISTS uses_name ON uses (name)');
 db.run(`CREATE TABLE IF NOT EXISTS releases (
 	name TEXT NOT NULL, version TEXT NOT NULL, by TEXT NOT NULL, at TEXT NOT NULL, blob TEXT NOT NULL,
 	PRIMARY KEY (name, version)

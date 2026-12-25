@@ -106,6 +106,7 @@ export function deleteTeam(user: string, id: string) {
 			);
 		db.run('DELETE FROM folders WHERE user = ?', [teamKey(id)]);
 		db.run('DELETE FROM team_members WHERE team = ?', [id]);
+		db.run('DELETE FROM package_teams WHERE team = ?', [id]);
 		db.run('DELETE FROM teams WHERE id = ?', [id]);
 	})();
 }

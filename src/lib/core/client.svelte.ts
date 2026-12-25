@@ -28,9 +28,9 @@ type Known = { path: string; text?: Y.Text; blob?: string };
 
 /** What the server calls the package's state now: null = not there, undefined = no answer. A
  *  release has none, which is a change as well: it is fetched once more, and then kept. */
-async function stateOf(spec: string): Promise<string | null | undefined> {
+async function stateOf(spec: string, id: string): Promise<string | null | undefined> {
 	const [, name, version] = /^@(.+):(.+)$/.exec(spec)!;
-	const r = await fetch(`/packages/${name}-${version}.tar.gz`, {
+	const r = await fetch(`/packages/${name}-${version}.tar.gz?doc=${id}`, {
 		method: 'HEAD',
 		redirect: 'manual'
 	}).catch(() => null);
@@ -74,7 +74,9 @@ export class Compiler {
 	constructor(
 		readonly doc: Y.Doc,
 		readonly main: () => string,
-		readonly blob: (hash: string) => Promise<Uint8Array | null>
+		readonly blob: (hash: string) => Promise<Uint8Array | null>,
+		/** The document's id on the server: what it may import depends on it. */
+		readonly id = ''
 	) {
 		this.#start();
 		this.#map.observeDeep(this.#onChange);
@@ -112,6 +114,7 @@ export class Compiler {
 		w.addEventListener('error', (e) => {
 			if (w === this.#worker) this.#crash(e.message || 'The compiler could not be loaded.');
 		});
+		if (this.id) this.#post('importFor', [this.id]);
 		this.#changed();
 	}
 	#stop() {
@@ -339,7 +342,7 @@ export class Compiler {
 		this.#looking = true;
 		const known = this.#live;
 		const now = await Promise.all(
-			Object.keys(known).map(async (spec) => [spec, await stateOf(spec)] as const)
+			Object.keys(known).map(async (spec) => [spec, await stateOf(spec, this.id)] as const)
 		);
 		this.#looking = false;
 		if (this.#closed) return;
@@ -407,5 +410,6 @@ export class Compiler {
 export const openCore = (
 	doc: Y.Doc,
 	main: () => string,
-	blob: (hash: string) => Promise<Uint8Array | null>
-) => new Compiler(doc, main, blob);
+	blob: (hash: string) => Promise<Uint8Array | null>,
+	id?: string
+) => new Compiler(doc, main, blob, id);

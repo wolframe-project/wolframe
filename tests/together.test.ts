@@ -260,3 +260,76 @@ describe('who is here', () => {
 		ann.leave();
 	});
 });
+
+describe('where a package may be used', () => {
+	const toml = (name: string) =>
+		`[package]\nname = "${name}"\nversion = "1.0.0"\nentrypoint = "lib.typ"\n`;
+	async function put(user: string, all: Record<string, string>, team?: string) {
+		const { zip } = await import('../src/lib/zip.ts');
+		const body = zip(
+			Object.entries(all).map(([path, t]) => ({ path, bytes: new TextEncoder().encode(t) }))
+		) as Uint8Array<ArrayBuffer>;
+		const r = await s.as(user)(`/api/import?title=T${team ? `&team=${team}` : ''}`, {
+			method: 'POST',
+			body,
+			headers: { 'content-type': 'application/octet-stream' }
+		});
+		return ((await r.json()) as { id: string }).id;
+	}
+	const file = (user: string, name: string, doc?: string) =>
+		s
+			.as(user)(`/packages/ann/${name}-1.0.0.tar.gz${doc ? `?doc=${doc}` : ''}`)
+			.then((r) => r.status);
+
+	test('released for a team, then for nobody else: the routes', async () => {
+		const team = await lab('reach-lab');
+		const id = await put('ann', { 'typst.toml': toml('tools'), 'lib.typ': '' });
+		const go = (user: string, reach?: unknown) =>
+			ask(user, `/api/doc/${id}/release`, json('POST', { version: '1.0.0', reach }));
+		for (const bad of [7, {}, { who: 'x' }, { who: 'teams', teams: [1] }])
+			expect((await go('ann', bad)).status).toBe(400);
+		expect((await go('ann', { who: 'teams', teams: [] })).status).toBe(409);
+		expect((await go('ann', { who: 'teams', teams: [team] })).status).toBe(200);
+		const text = '#import "@ann/tools:1.0.0"';
+		const [ours, wims] = [await put('ann', { 'main.typ': text }, team), await make('wim')];
+		expect(await file('rea', 'tools', ours)).toBe(404); // nobody has used it yet
+		expect(await file('wim', 'tools', ours)).toBe(200);
+		expect(await file('rea', 'tools', ours)).toBe(200);
+		expect(await file('wim', 'tools', wims)).toBe(404);
+		expect(await file('wim', 'tools')).toBe(404);
+		expect(await file('eve', 'tools', ours)).toBe(404);
+
+		const own = (user: string, q: string) => ask<{ name: string }[]>(user, `/api/packages/own${q}`);
+		expect((await own('wim', `?doc=${ours}`)).body.map((p) => p.name)).toEqual(['tools']);
+		expect((await own('wim', `?team=${team}`)).body.map((p) => p.name)).toEqual(['tools']);
+		expect((await own('wim', '')).body).toEqual([]);
+		expect((await own('eve', `?doc=${ours}`)).status).toBe(404);
+		expect((await own('eve', `?team=${team}`)).status).toBe(403);
+
+		// what it would mean, and then doing it
+		const what = (user: string, q: string) =>
+			ask<{ left: { docs: { id: string }[] } }>(user, `/api/doc/${id}/package/effect?${q}`);
+		expect((await what('ann', 'who=own')).body.left.docs.map((d) => d.id)).toEqual([ours]);
+		expect((await what('ann', `who=teams&team=${team}`)).body.left.docs).toEqual([]);
+		expect((await what('ann', 'who=x')).status).toBe(400);
+		expect((await what('wim', 'who=own')).status).toBe(404);
+		const change = (user: string, reach: unknown) =>
+			ask<{ reach: unknown }>(user, `/api/doc/${id}/package`, json('PATCH', { reach }));
+		expect((await change('wim', { who: 'own', teams: [] })).status).toBe(404);
+		expect((await change('ann', { who: 'own', teams: [] })).body.reach).toEqual({
+			who: 'own',
+			teams: []
+		});
+		expect(await file('wim', 'tools', ours)).toBe(200);
+		expect(await file('wim', 'tools', await put('wim', { 'main.typ': text }, team))).toBe(404);
+	});
+	test('what isn’t released is named before sharing, to the owner only', async () => {
+		await put('ann', { 'typst.toml': toml('draft'), 'lib.typ': '' });
+		const doc = await put('ann', { 'main.typ': '#import "@ann/draft:1.0.0"' });
+		const get = (user: string) => ask(user, `/api/doc/${doc}/package-use`);
+		expect((await get('ann')).body).toEqual(['@ann/draft:1.0.0'] as never);
+		expect((await get('eve')).status).toBe(404);
+		await ask('ann', `/api/doc/${doc}/member/bob`, json('PUT', { role: 'write' }));
+		expect((await get('bob')).status).toBe(403);
+	});
+});

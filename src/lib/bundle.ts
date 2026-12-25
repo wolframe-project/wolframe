@@ -11,6 +11,19 @@ They are in this folder. To compile the document with Typst's command line, in t
 Packages from Typst Universe (@preview) are downloaded by Typst as usual.
 `;
 
+/** The packages of our own that these files import, `markus/sheet` with its version. */
+export const importsIn = (files: Packed[]): { name: string; version: string }[] => {
+	const found = files.flatMap((f) =>
+		f.path.endsWith('.typ')
+			? [...new TextDecoder().decode(f.bytes).matchAll(IMPORT)].map(([, name, version]) => ({
+					name,
+					version
+				}))
+			: []
+	);
+	return [...new Map(found.map((p) => [`${p.name}:${p.version}`, p])).values()];
+};
+
 /** The files and, under `typst-packages/`, the packages of our own they import, also those that
  *  only another package imports. `get` returns the files of a package
  *  (`markus/sheet`), null if it can't be had. */
@@ -23,21 +36,18 @@ export async function withPackages(
 	const missing: string[] = [];
 	const packages: Packed[] = [];
 	async function follow(from: Packed[]) {
-		for (const f of from) {
-			if (!f.path.endsWith('.typ')) continue;
-			for (const [, name, version] of new TextDecoder().decode(f.bytes).matchAll(IMPORT)) {
-				const spec = `${name}:${version}`;
-				if (seen.has(spec)) continue;
-				seen.add(spec);
-				const found = await get(name, version);
-				if (!found) {
-					missing.push(`@${spec}`);
-					continue;
-				}
-				for (const { path, bytes } of found)
-					packages.push({ path: `typst-packages/${name}/${version}/${path}`, bytes });
-				await follow(found);
+		for (const { name, version } of importsIn(from)) {
+			const spec = `${name}:${version}`;
+			if (seen.has(spec)) continue;
+			seen.add(spec);
+			const found = await get(name, version);
+			if (!found) {
+				missing.push(`@${spec}`);
+				continue;
 			}
+			for (const { path, bytes } of found)
+				packages.push({ path: `typst-packages/${name}/${version}/${path}`, bytes });
+			await follow(found);
 		}
 	}
 	await follow(files);

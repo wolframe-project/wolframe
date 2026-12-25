@@ -17,8 +17,8 @@ import { openDoc, type Sync } from './sync.ts';
 import { unzip, zip, type Packed } from './zip.ts';
 
 /** The files of a package of our own (`markus/sheet`), null if it can't be had. */
-async function packageFiles(name: string, version: string): Promise<Packed[] | null> {
-	const url = `/packages/${name}-${version}.zip`;
+async function packageFiles(name: string, version: string, doc: string): Promise<Packed[] | null> {
+	const url = `/packages/${name}-${version}.zip?doc=${doc}`;
 	const r = await fetch(url, { redirect: 'manual' }).catch(() => null);
 	if (!r?.ok) return null;
 	// the folders above, except the first one, which `unzip` takes away
@@ -83,7 +83,7 @@ export class Workspace {
 		if (this.compiler || this.#closed) return;
 		this.files = files(this.sync.doc);
 		this.open ||= this.main;
-		this.compiler = openCore(this.sync.doc, () => this.main, this.blob);
+		this.compiler = openCore(this.sync.doc, () => this.main, this.blob, this.sync.id);
 	}
 	async refresh() {
 		const r = await fetch(`/api/doc/${this.sync.id}`, { redirect: 'manual' }).catch(() => null);
@@ -137,7 +137,9 @@ export class Workspace {
 		let out: Packed[] = all.flat();
 		if (packages) {
 			const main = this.files.find((f) => f.id === this.main)?.path ?? 'main.typ';
-			const more = await withPackages(out, main, packageFiles);
+			const more = await withPackages(out, main, (name, version) =>
+				packageFiles(name, version, this.sync.id)
+			);
 			out = more.files;
 			missing.push(...more.missing);
 		}

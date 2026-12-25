@@ -3,16 +3,18 @@ import { userOf } from '#lib/server/access.ts';
 import { backup, cleanBlobs, db, now } from '#lib/server/db.ts';
 import { catchUpManifests, catchUpSearch, flushSearch, purge } from '#lib/server/docs.ts';
 import { closeStreams } from '#lib/server/events.ts';
+import { catchUpUses } from '#lib/server/own.ts';
 import { tokenRoute } from '#lib/server/token.ts';
 
 const HOUR = 3_600_000;
 
-export const init: ServerInit = () => {
+export const init: ServerInit = async () => {
 	if (!process.env.PROXY_SECRET && process.env.NODE_ENV !== 'development') {
 		console.error('PROXY_SECRET is not set: nobody could be told apart. See README.md.');
 		process.exit(1);
 	}
 	catchUpManifests();
+	await catchUpUses();
 	catchUpSearch();
 	for (const signal of ['SIGTERM', 'SIGINT'] as const)
 		process.on(signal, () => {

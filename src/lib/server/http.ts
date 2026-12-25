@@ -1,6 +1,7 @@
 import { error } from '@sveltejs/kit';
 import { Refused } from './access.ts';
 import { Unavailable } from './packages.ts';
+import type { Reach } from './reach.ts';
 import { mayPut, teamKey } from './teams.ts';
 
 const MB = 2 ** 20;
@@ -74,6 +75,18 @@ export function ownerIn(user: string, team: unknown): string {
 	if (team === undefined || team === null) return user;
 	const owner = teamKey(String(team));
 	return mayPut(user, owner) ? owner : error(403, 'You can’t put documents there.');
+}
+
+/** Where a package may be used, in a request. Whether its owner can choose that is `checkReach`'s. */
+export function reachIn(v: unknown): Reach {
+	const { who, teams = [] } = (v ?? {}) as { who?: Reach['who']; teams?: unknown };
+	if (
+		!['own', 'teams', 'all-teams', 'members', 'public'].includes(who!) ||
+		!Array.isArray(teams) ||
+		!teams.every((t) => typeof t === 'string')
+	)
+		error(400, 'Used where?');
+	return { who: who!, teams };
 }
 
 /** A folder's id in a request; none means the top. */

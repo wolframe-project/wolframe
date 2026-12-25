@@ -12,7 +12,7 @@ export const GET: RequestHandler = async (event) => {
 	const { files } = await withPackages(
 		packed(id),
 		filesOf(id).find((f) => f.id === main)?.path ?? 'main.typ',
-		(name, version) => ownFiles(user, name, version)
+		(name, version) => ownFiles(user, name, version, { doc: id })
 	);
 	const name = encodeURIComponent(title.replace(/[\\/:*?"<>|]/g, '-').toWellFormed());
 	return new Response(zip(files) as Uint8Array<ArrayBuffer>, {

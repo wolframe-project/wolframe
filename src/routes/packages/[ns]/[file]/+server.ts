@@ -8,11 +8,13 @@ import type { RequestHandler } from './$types';
 
 const OWN = new RegExp(`^(${NAME})-(${VERSION})\\.(tar\\.gz|zip)$`);
 
-export const GET: RequestHandler = async ({ params, locals, request }) => {
+export const GET: RequestHandler = async ({ params, locals, request, url }) => {
 	if (params.ns === 'preview') return cachedFile(packageFile(params.ns, params.file));
 	const [, short, version, kind] = OWN.exec(params.file) ?? error(404, 'Not found');
 	const name = `${params.ns}/${short}`;
-	const found = archive(locals.user.name, name, version) ?? error(404, 'Not found');
+	// the document that imports it; without one it is as if for the user's own
+	const doc = url.searchParams.get('doc') ?? undefined;
+	const found = archive(locals.user.name, name, version, { doc }) ?? error(404, 'Not found');
 	const headers: Record<string, string> = found.live
 		? // the document as it is now: an open one asks every few seconds whether this has changed
 			{ 'cache-control': 'no-store', 'x-working-copy': found.live }

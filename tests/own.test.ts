@@ -17,7 +17,13 @@ import {
 } from '../src/lib/server/docs.ts';
 import { isName } from '../src/lib/package.ts';
 import { namespaceOf } from '../src/lib/server/namespace.ts';
-import { archive, ownFiles, ownPackages, release, status } from '../src/lib/server/own.ts';
+import {
+	archive,
+	ownFiles,
+	ownPackages,
+	release as freeze,
+	status
+} from '../src/lib/server/own.ts';
 import { Refused } from '../src/lib/server/access.ts';
 
 beforeEach(() => {
@@ -47,6 +53,9 @@ const put = (id: string, path: string, text: string) =>
 	change(id, (d) => replaceFile(d, files(d).find((f) => f.path === path)!.id, { text }));
 const share = (id: string, user: string, role = 'read') =>
 	db.run('INSERT INTO members (doc, user, role) VALUES (?, ?, ?)', [id, user, role]);
+/** For everybody; where a package may be used is in reach.test.ts. */
+const release = (user: string, id: string, version: string) =>
+	freeze(user, id, version, { who: 'public', teams: [] });
 /** What this user gets for `@<ns>/<name>:<version>`: the text of lib.typ, null = nothing. */
 async function lib(user: string, version = '1.0.0', name = 'sheet', ns = 'ann') {
 	const all = await ownFiles(user, `${ns}/${name}`, version);

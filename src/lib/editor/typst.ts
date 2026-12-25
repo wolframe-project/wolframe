@@ -100,8 +100,8 @@ export function showProblems(view: EditorView, path: string, all: Diagnostic[]) 
 
 type Package = { name: string; version: string; description: string };
 /** Our own can appear and change at any time: asked for whenever a list opens. */
-const ownPackages = (): Promise<OwnPackage[]> =>
-	fetch('/api/packages/own', { redirect: 'manual' })
+const ownPackages = (doc: string): Promise<OwnPackage[]> =>
+	fetch(`/api/packages/own${doc && `?doc=${doc}`}`, { redirect: 'manual' })
 		.then((r) => (r.ok ? r.json() : []))
 		.catch(() => []);
 let packages: Promise<Package[]> | null = null;
@@ -120,7 +120,7 @@ const complete =
 	async (cx: CompletionContext): Promise<CompletionResult | null> => {
 		const pkg = cx.matchBefore(/"@[\w-]*(\/[\w-]*(:[\d.]*)?)?/);
 		if (pkg) {
-			const [own, universe] = await Promise.all([ownPackages(), allPackages()]);
+			const [own, universe] = await Promise.all([ownPackages(compiler.id), allPackages()]);
 			return {
 				from: pkg.from + 1,
 				validFor: /^@[\w/-]*(:[\d.]*)?$/,

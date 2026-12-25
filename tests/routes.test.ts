@@ -388,7 +388,7 @@ describe('own packages', () => {
 	};
 	const url = (version: string, ext = 'tar.gz') => `/packages/pia/sheet-${version}.${ext}`;
 	const release = (user: string, id: string, version: string) =>
-		s.as(user)(`/api/doc/${id}/release`, json({ version }));
+		s.as(user)(`/api/doc/${id}/release`, json({ version, reach: { who: 'public', teams: [] } }));
 
 	test('working copy, release, list, folder for the CLI, template', async () => {
 		const id = await pack('pia', sheet('1.0.0'));
