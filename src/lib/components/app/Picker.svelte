@@ -9,10 +9,10 @@
 		icon: Icon,
 		take
 	}: {
-		options: { value: T; label: string; depth?: number }[];
+		options: { value: T; label: string; depth?: number; icon?: Component<{ class?: string }> }[];
 		value: T | undefined;
 		label: string;
-		icon: Component;
+		icon: Component<{ class?: string }>;
 		/** Double click. */
 		take: () => void;
 	} = $props();
@@ -37,6 +37,7 @@
 	onkeydown={key}
 >
 	{#each options as o (o.value)}
+		{const Own = $derived(o.icon ?? Icon)}
 		<button
 			role="option"
 			aria-selected={o.value === value}
@@ -45,7 +46,7 @@
 			onclick={() => (value = o.value)}
 			ondblclick={take}
 		>
-			<Icon class="size-3.75 shrink-0 text-muted-foreground" />
+			<Own class="size-3.75 shrink-0 text-muted-foreground" />
 			<span class="truncate">{o.label}</span>
 		</button>
 	{:else}

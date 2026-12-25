@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { page } from '$app/state';
 	import Check from '@lucide/svelte/icons/check';
 	import { isName } from '#lib/package.ts';
 	import Sheet from './app/Sheet.svelte';
@@ -8,10 +7,16 @@
 
 	let {
 		open,
+		ns,
 		create,
 		close
-	}: { open: boolean; create: (name: string, template: boolean) => void; close: () => void } =
-		$props();
+	}: {
+		open: boolean;
+		/** What packages there are called by. */
+		ns: string;
+		create: (name: string, template: boolean) => void;
+		close: () => void;
+	} = $props();
 
 	let value = $state('');
 	let template = $state(true);
@@ -51,7 +56,7 @@
 				class={['min-h-4.5 text-xs', bad ? 'text-destructive' : 'text-muted-foreground']}
 			>
 				{#if bad}Only small letters, digits, - and _, starting with a letter
-				{:else}Imported as @{page.data.namespace}/{name || 'name'}:0.1.0{/if}
+				{:else}Imported as @{ns}/{name || 'name'}:0.1.0{/if}
 			</span>
 		</div>
 	</div>

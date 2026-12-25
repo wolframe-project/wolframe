@@ -587,7 +587,7 @@ describe('copies in the browser', () => {
 });
 
 describe('others in the document', () => {
-	const bob = { n: 7, user: 'bob', display: 'Bob', color: 1, cursor: null };
+	const bob = { n: 7, user: 'bob', display: 'Bob', color: 1, cursor: null, file: null };
 	const cursor = (s: Sync, at: number) =>
 		s.here.setLocalStateField('cursor', {
 			anchor: Y.createRelativePositionFromTypeIndex(text(s), at),
@@ -634,6 +634,26 @@ describe('others in the document', () => {
 		server.tell('who', [bob, { ...bob, n: 8 }, { ...bob, n: 9, user: 'ana' }]);
 		expect(s.here.people).toHaveLength(1);
 		expect([...s.here.getStates().keys()].sort()).toEqual([7, 8]);
+	});
+	test('which file somebody is in; opening another one takes the cursor away', async () => {
+		const server = new Fake();
+		const s = await open(server, fresh());
+		await saved(s);
+		s.here.open('f1');
+		cursor(s, 1);
+		server.tell('who', [
+			{ ...bob, file: 'f1' },
+			{ ...bob, n: 8, file: 'f2' },
+			{ ...bob, n: 9, user: 'cy', display: 'Cy', file: 'f1' }
+		]);
+		expect(s.here.in(new Set(['f1'])).map((p) => p.user)).toEqual(['bob', 'cy']);
+		expect(s.here.in(new Set(['f1', 'f2'])).map((p) => p.user)).toEqual(['bob', 'cy']);
+		expect(s.here.in(new Set(['f3']))).toEqual([]);
+		await until(() => server.cursors.length === 1);
+		expect(server.cursors[0]).toMatchObject({ file: 'f1', cursor: { anchor: {} } });
+		s.here.open('f2');
+		await until(() => server.cursors.length === 2);
+		expect(server.cursors[1]).toMatchObject({ file: 'f2', cursor: null });
 	});
 	test('a cursor that makes no sense is left out', async () => {
 		const server = new Fake();

@@ -25,6 +25,8 @@
 		ws.view = view = new EditorView({ parent: box });
 		return () => view?.destroy();
 	});
+	// before the editor has it: the cursor in there comes after
+	$effect(() => ws.sync.here.open(ws.open));
 	// another file, another name for it, or no longer allowed to write
 	$effect(() => {
 		if (!text || !compiler || !view) return;
@@ -35,7 +37,7 @@
 		current = { id, path };
 		ws.lastText = id;
 		v.setState(
-			stateFor(text, ws.undoOf(text, id), {
+			stateFor(text, ws.undoOf(text, id), ws.sync.here, {
 				readOnly,
 				reveal: (pos) => void ws.reveal(pos),
 				extra: path.endsWith('.typ') ? typst(compiler, path, (...a) => ws.goto(...a)) : []

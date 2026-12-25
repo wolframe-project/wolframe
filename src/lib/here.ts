@@ -31,6 +31,8 @@ export class Here {
 	#tabs = new Map<number, Tab>();
 	#states = new Map<number, State>();
 	#mine: State = { cursor: null };
+	/** The id of the file that is open here. */
+	file = '';
 	#listeners = new Set<(change: Change) => void>();
 	#update = () => {};
 	#subscribe = createSubscriber((update) => {
@@ -45,13 +47,27 @@ export class Here {
 		private readonly moved: () => void
 	) {}
 
+	/** This file is open now; its editor says where the cursor is. */
+	open(file: string) {
+		if (file === this.file) return;
+		this.file = file;
+		this.#mine = { cursor: null };
+		this.moved();
+	}
+
 	/** Everybody else, each once. */
 	get people(): Someone[] {
 		this.#subscribe();
-		const by = new Map(
-			[...this.#tabs.values()].map(({ user, display, color }) => [user, { user, display, color }])
-		);
-		return [...by.values()];
+		return this.#each([...this.#tabs.values()]);
+	}
+	/** Who has one of these files open. */
+	in(files: Set<string>): Someone[] {
+		this.#subscribe();
+		return this.#each([...this.#tabs.values()].filter((t) => t.file && files.has(t.file)));
+	}
+	#each(tabs: Tab[]): Someone[] {
+		const by = new Map(tabs.map((t) => [t.user, t]));
+		return [...by.values()].map(({ user, display, color }) => ({ user, display, color }));
 	}
 	get alone() {
 		return !this.#tabs.size;
@@ -77,7 +93,10 @@ export class Here {
 	}
 	#put(t: Tab): boolean {
 		if (t.user === this.me) return false;
-		const color = `var(--person-${t.color})`;
+		// The editor draws a cursor anew only if its colour is another one, and drawing it anew is what
+		// shows the name again for a moment. Both mean the same colour.
+		const again = this.#states.get(t.n)?.user?.color.endsWith(',)') ? '' : ',';
+		const color = `var(--person-${t.color}${again})`;
 		this.#tabs.set(t.n, t);
 		this.#states.set(t.n, {
 			user: {

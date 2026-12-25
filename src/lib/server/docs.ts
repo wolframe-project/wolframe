@@ -224,6 +224,8 @@ export type DocInfo = {
 	team: string | null;
 	/** 1: single people were added to it. */
 	shared: 0 | 1;
+	/** 1: this user is one of them, and not in the team that owns it. */
+	guest: 0 | 1;
 	main: string;
 	created: string;
 	edited: string;
@@ -236,7 +238,10 @@ export type DocInfo = {
 const REACHABLE = `SELECT d.id, d.title, d.owner, d.main, d.created, d.edited, d.deleted, d.role,
 	coalesce(t.name, u.display, d.owner) ownerName, t.id team, l.folder, p.at picture,
 	EXISTS (SELECT 1 FROM members WHERE doc = d.id) shared,
-	EXISTS (SELECT 1 FROM manifests WHERE doc = d.id) package
+	EXISTS (SELECT 1 FROM manifests WHERE doc = d.id) package,
+	d.owner != $user AND NOT EXISTS (
+		SELECT 1 FROM team_members WHERE user = $user AND '${TEAM}' || team = d.owner
+	) guest
 	FROM (
 		SELECT d.*, CASE ${RANK_IN_SQL} WHEN 3 THEN 'owner' WHEN 2 THEN 'write' WHEN 1 THEN 'read' END role
 		FROM documents d

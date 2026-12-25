@@ -3,24 +3,31 @@
 	import Check from '@lucide/svelte/icons/check';
 	import Copy from '@lucide/svelte/icons/copy';
 	import Download from '@lucide/svelte/icons/download';
+	import Eye from '@lucide/svelte/icons/eye';
 	import FileText from '@lucide/svelte/icons/file-text';
 	import Lock from '@lucide/svelte/icons/lock';
+	import LogOut from '@lucide/svelte/icons/log-out';
 	import Package from '@lucide/svelte/icons/package';
 	import PanelLeft from '@lucide/svelte/icons/panel-left';
 	import PanelRight from '@lucide/svelte/icons/panel-right';
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
 	import Settings2 from '@lucide/svelte/icons/settings-2';
+	import UserPlus from '@lucide/svelte/icons/user-plus';
 	import WifiOff from '@lucide/svelte/icons/wifi-off';
 	import { toast } from 'svelte-sonner';
 	import { goto } from '$app/navigation';
+	import { page } from '$app/state';
 	import { api, attempt, download, fileName, signIn } from '#lib/api.ts';
+	import { leave } from '#lib/people.ts';
 	import { prefs, remember } from '#lib/prefs.svelte.ts';
 	import type { Workspace } from '#lib/workspace.svelte.ts';
 	import AccountMenu from './AccountMenu.svelte';
+	import Avatar from './app/Avatar.svelte';
 	import MoreMenu from './app/MoreMenu.svelte';
 	import RenameField from './app/RenameField.svelte';
 	import Release from './Release.svelte';
 	import Settings from './Settings.svelte';
+	import Share from './Share.svelte';
 	import { Button } from './ui/button/index.ts';
 	import * as Menu from './ui/dropdown-menu/index.ts';
 
@@ -50,7 +57,20 @@
 		signin: [Lock, `Signed out, ${kept}`, 'Sent as soon as you are signed in again'],
 		refused: [Lock, 'Read-only, you no longer have access', '']
 	} as const);
-	const [Icon, says, more] = $derived(STATES[ws.sync.status]);
+	/** Of a team the user is in. */
+	const team = $derived(ws.info?.guest ? null : (ws.info?.team ?? null));
+	const [Icon, says, more] = $derived(
+		ws.sync.role === 'read' && ws.sync.status === 'saved'
+			? ([
+					Eye,
+					'You can only read',
+					ws.info
+						? `Ask ${ws.info.team ? `an admin of ${ws.info.ownerName}` : ws.info.ownerName} if you need to write`
+						: ''
+				] as const)
+			: STATES[ws.sync.status]
+	);
+	let sharing = $state(false);
 
 	const pdf = () =>
 		attempt(async () => {
@@ -88,12 +108,17 @@
 			await ws.loadPack();
 			releasing = !!ws.pack;
 		});
+	/** A copy goes where the document is, if the user may put something there. */
+	const putTeam = $derived(team && ws.sync.role !== 'read' ? team : undefined);
 	const copy = () =>
 		attempt(async () => {
 			for (let i = 0; ws.sync.unsent && i < 50; i++) await new Promise((r) => setTimeout(r, 100));
 			if (ws.sync.unsent) throw new Error('Not everything has been sent yet');
-			const { id } = await api<{ id: string }>('POST', `/api/doc/${ws.sync.id}/copy`);
-			if (ws.info?.folder) await api('PUT', `/api/doc/${id}/folder`, { folder: ws.info.folder });
+			const { id } = await api<{ id: string }>('POST', `/api/doc/${ws.sync.id}/copy`, {
+				team: putTeam
+			});
+			if (ws.info?.folder && (putTeam || ws.info.owner === page.data.user.name))
+				await api('PUT', `/api/doc/${id}/folder`, { folder: ws.info.folder });
 			await goto(`/d/${id}`);
 		});
 </script>
@@ -126,6 +151,15 @@
 		</span>{#if !narrow}Documents{/if}
 	</a>
 	<span class="text-muted-foreground" aria-hidden="true">/</span>
+	{#if team && !narrow}
+		<a
+			href="/?team={team}"
+			class="flex h-8.5 min-w-0 items-center truncate rounded-lg px-2 text-sm font-medium text-muted-foreground hover:bg-muted"
+		>
+			{ws.info?.ownerName}
+		</a>
+		<span class="text-muted-foreground" aria-hidden="true">/</span>
+	{/if}
 	{#if renaming}
 		<RenameField
 			value={title}
@@ -153,10 +187,24 @@
 	>
 		<Icon class="size-4 shrink-0" /><span class="truncate">{says}</span>
 	</span>
+	{#if ws.sync.here.people.length}
+		<div
+			role="group"
+			aria-label="Here now: {ws.sync.here.people.map((p) => p.display).join(', ')}"
+			class="mr-1.5 flex gap-1"
+		>
+			{#each ws.sync.here.people as p (p.user)}<Avatar name={p.display} color={p.color} />{/each}
+		</div>
+	{/if}
 	{#if ws.sync.status === 'signin'}
 		<Button class="text-[13px]" onclick={signIn}>Sign in</Button>
 	{:else if ws.sync.status === 'refused' && ws.sync.unsent}
 		<Button class="text-[13px]" onclick={keep}>Keep my changes…</Button>
+	{/if}
+	{#if ws.info && ws.sync.role}
+		<Button variant="outline" class="text-[13px]" onclick={() => (sharing = true)}>
+			<UserPlus />Share…
+		</Button>
 	{/if}
 	{#if known}
 		{#if last && ws.pack?.changed}
@@ -174,7 +222,7 @@
 	</Button>
 	<MoreMenu>
 		<Menu.Item onSelect={zip}><Archive />Download as ZIP</Menu.Item>
-		<Menu.Item onSelect={copy}><Copy />Make a copy</Menu.Item>
+		<Menu.Item onSelect={copy}><Copy />Make a copy{team && !putTeam ? ' of my own' : ''}</Menu.Item>
 		<Menu.Item onSelect={() => (settings = true)}><Settings2 />Document settings…</Menu.Item>
 		<Menu.Separator />
 		<Menu.Item closeOnSelect={false} onSelect={() => remember({ files: !prefs.files })}>
@@ -183,8 +231,24 @@
 		<Menu.Item closeOnSelect={false} onSelect={() => remember({ preview: !prefs.preview })}>
 			<PanelRight />Preview<Menu.Shortcut>{prefs.preview ? 'Shown' : 'Hidden'}</Menu.Shortcut>
 		</Menu.Item>
+		{#if ws.info?.guest && ws.sync.role}
+			<Menu.Separator />
+			<Menu.Item
+				onSelect={async () => {
+					if (await leave(ws.info!, page.data.user.name)) await goto('/');
+				}}
+			>
+				<LogOut />Leave this document…
+			</Menu.Item>
+			<Menu.Separator />
+		{/if}
 		<AccountMenu pages close={() => ws.close()} />
 	</MoreMenu>
 </header>
 <Settings {ws} bind:open={settings} />
+<Share
+	doc={sharing && ws.info ? { ...ws.info, role: ws.sync.role ?? ws.info.role } : null}
+	close={() => (sharing = false)}
+	left={() => goto('/')}
+/>
 <Release {ws} bind:open={releasing} />

@@ -235,6 +235,15 @@
 		else return;
 		e.preventDefault();
 	}
+	/** Who is in this file, or in a folder that is closed. */
+	const inRow = (r: Row) =>
+		r.file
+			? ws.sync.here.in(new Set([r.file.id]))
+			: closed.has(r.path)
+				? ws.sync.here.in(
+						new Set(ws.files.filter((f) => f.path.startsWith(`${r.path}/`)).map((f) => f.id))
+					)
+				: [];
 	const iconOf = (r: Row) =>
 		!r.file
 			? FolderIcon
@@ -304,6 +313,7 @@
 		{#each tree as r (r.file?.id ?? r.path)}
 			{const Icon = $derived(iconOf(r))}
 			{const to = $derived(r.file ? parentOf(r.path) : r.path)}
+			{const people = $derived(inRow(r))}
 			{#if renaming === r.path}
 				<div class={[ROW, 'bg-muted shadow-[inset_2px_0_0_var(--foreground)]']}>
 					{@render lead(r.depth)}<span class="w-3.5 shrink-0"></span>
@@ -344,8 +354,32 @@
 						</span>
 						<Icon class="size-3.75 shrink-0 text-muted-foreground" />
 						<span class="min-w-0 flex-1 truncate">{r.name}</span>
+						{#if people.length}
+							{const names = $derived(people.map((p) => p.display).join(', '))}
+							<span
+								role="img"
+								aria-label="Here: {names}"
+								title={names}
+								class="flex shrink-0 group-hover:pr-5"
+							>
+								{#each people as p (p.user)}
+									<i
+										class="size-2.25 rounded-full ring-[1.5px] not-first:-ml-0.75 {selected ===
+										r.path
+											? 'ring-muted'
+											: 'ring-panel'}"
+										style="background: var(--person-{p.color})"
+									></i>
+								{/each}
+							</span>
+						{/if}
 						{#if r.file?.id === ws.main}
-							<span class="text-[11px] font-normal text-muted-foreground group-hover:pr-5">
+							<span
+								class={[
+									'text-[11px] font-normal text-muted-foreground',
+									!people.length && 'group-hover:pr-5'
+								]}
+							>
 								main
 							</span>
 						{/if}

@@ -7,6 +7,16 @@ export const NAME = '[a-z][a-z0-9_-]{0,63}';
 export const VERSION = String.raw`(?:0|[1-9]\d{0,8})(?:\.(?:0|[1-9]\d{0,8})){2}`;
 export const isName = (s: string) => new RegExp(`^${NAME}$`).test(s);
 
+/** Something Typst can read as a name, '' if nothing is left; what doesn't fit becomes a hyphen. */
+export const asName = (s: string) =>
+	s
+		.normalize('NFKD')
+		.replace(/\p{M}/gu, '')
+		.toLowerCase()
+		.replace(/[^a-z0-9_-]+/g, '-')
+		.replace(/^[^a-z]+|-+$/g, '')
+		.slice(0, 50);
+
 /** `name` with the namespace: `markus/sheet`. */
 export const importLine = (name: string, version: string) => `#import "@${name}:${version}": *`;
 

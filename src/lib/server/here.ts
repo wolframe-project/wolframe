@@ -9,6 +9,8 @@ export type Tab = {
 	/** Different for everybody in the document, while there are enough. */
 	color: number;
 	cursor: unknown;
+	/** The id of the file that is open there. */
+	file: string | null;
 };
 type Say = (event: string, data: unknown) => void;
 type Entry = Tab & { say: Say; leaving?: ReturnType<typeof setTimeout> };
@@ -20,12 +22,13 @@ let last = 0;
 /** By document, then by user and tab. */
 const rooms = new Map<string, Map<string, Entry>>();
 const keyOf = (user: string, client: string) => `${client} ${user}`;
-const shown = ({ n, user, display, color, cursor }: Entry): Tab => ({
+const shown = ({ n, user, display, color, cursor, file }: Entry): Tab => ({
 	n,
 	user,
 	display,
 	color,
-	cursor
+	cursor,
+	file
 });
 
 /** To everybody who has the document open. */
@@ -52,7 +55,7 @@ export function join(doc: string, user: User, client: string, say: Say): (now: b
 			[...Array(COLORS).keys()].find((c) => !used.has(c)) ??
 			all.length % COLORS;
 		const { name, display } = user;
-		me = { n: ++last, user: name, display, color, cursor: null, say };
+		me = { n: ++last, user: name, display, color, cursor: null, file: null, say };
 		room.set(key, me);
 	}
 	const entry = me;
@@ -74,10 +77,10 @@ export function join(doc: string, user: User, client: string, say: Say): (now: b
 }
 
 /** Nothing happens for a tab that has no stream. */
-export function move(doc: string, user: string, client: string, cursor: unknown) {
+export function move(doc: string, user: string, client: string, at: Pick<Tab, 'cursor' | 'file'>) {
 	const key = keyOf(user, client);
 	const t = rooms.get(doc)?.get(key);
 	if (!t) return;
-	t.cursor = cursor;
+	Object.assign(t, at);
 	tell(doc, 'here', shown(t), key);
 }

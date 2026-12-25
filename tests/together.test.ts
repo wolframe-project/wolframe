@@ -209,7 +209,7 @@ describe('who is here', () => {
 	}
 	const at = { anchor: { item: 1 }, head: { item: 1 } };
 	const move = (user: string, id: string, client: string, cursor: unknown = at) =>
-		ask(user, `/api/doc/${id}/here`, json('POST', { client, cursor }));
+		ask(user, `/api/doc/${id}/here`, json('POST', { client, cursor, file: 'f1' }));
 
 	test('coming, moving, leaving; the server says the name', async () => {
 		const id = await make('ann');
@@ -223,7 +223,7 @@ describe('who is here', () => {
 		expect(b).toMatchObject({ user: 'bob', display: 'bob', cursor: null });
 		expect(b.color).not.toBe(a.color);
 		expect((await move('bob', id, 'tab-bob-1')).status).toBe(200);
-		expect(await ann.wait('here')).toEqual({ ...b, cursor: at } as never);
+		expect(await ann.wait('here')).toEqual({ ...b, cursor: at, file: 'f1' } as never);
 		// not with somebody else's tab, and not without having come
 		await move('bob', id, 'tab-ann-1');
 		await move('bob', id, 'unknown-1');

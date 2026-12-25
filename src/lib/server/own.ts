@@ -332,7 +332,14 @@ export type Effect = {
 		versions: string[];
 	};
 	/** What it imports that can't be used everywhere it could. */
-	needs: { spec: string; released: boolean }[];
+	needs: {
+		spec: string;
+		released: boolean;
+		/** Released, but only for the documents of this package's owner. */
+		own: boolean;
+	}[];
+	/** Fewer documents than now. */
+	less: boolean;
 };
 /** What it would mean to choose this for the package. */
 export async function effect(user: string, doc: string, reach: Reach): Promise<Effect> {
@@ -362,15 +369,16 @@ export async function effect(user: string, doc: string, reach: Reach): Promise<E
 		const maker = makerOf(p.name);
 		if (!maker || p.name === name) return [];
 		const released = !!releaseOf(p.name, p.version);
-		if (!released) return maker === owner && reach.who === 'own' ? [] : [{ spec, released }];
+		if (!released)
+			return maker === owner && reach.who === 'own' ? [] : [{ spec, released, own: false }];
 		const theirs = reachOf(p.name) ?? OWN;
 		const enough =
 			maker === owner
 				? covers(theirs, reach)
 				: theirs.who === 'public' || (reach.who === 'own' && reaches(maker, theirs, owner));
-		return enough ? [] : [{ spec, released }];
+		return enough ? [] : [{ spec, released, own: maker === owner && theirs.who === 'own' }];
 	});
-	return { left, needs };
+	return { left, needs, less: !!old && !covers(reach, old) };
 }
 
 /** Packages this document needs that aren't released, so that not everybody who can open it gets them. */

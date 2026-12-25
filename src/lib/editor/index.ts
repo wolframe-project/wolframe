@@ -12,12 +12,14 @@ import {
 } from '@codemirror/view';
 import { yCollab, yUndoManagerKeymap } from 'y-codemirror.next';
 import type * as Y from 'yjs';
+import type { Here } from '../here.ts';
 import { find } from './find.ts';
 import { theme } from './theme.ts';
 
 export const stateFor = (
 	text: Y.Text,
 	undoManager: Y.UndoManager,
+	here: Here,
 	{
 		readOnly = false,
 		reveal,
@@ -54,7 +56,7 @@ export const stateFor = (
 				indentWithTab
 			]),
 			theme,
-			yCollab(text, null, { undoManager }),
+			yCollab(text, here, { undoManager }),
 			// after yCollab: its questions are about a text the compiler has by then
 			extra
 		]

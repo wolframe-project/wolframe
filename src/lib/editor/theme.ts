@@ -50,6 +50,22 @@ export const theme = EditorView.theme({
 	'.typ-comment': { ...quiet, fontStyle: 'italic' },
 	'.typ-punct, .typ-marker, .typ-math-delim': quiet,
 
+	// others: a thin line, and their name for a moment after it moved (or under the pointer)
+	'.cm-ySelectionCaret': { borderRight: 'none', borderLeftWidth: '2px', margin: '0 -1px' },
+	'.cm-ySelectionCaretDot': { display: 'none' },
+	'.cm-ySelectionInfo': {
+		top: 'auto',
+		bottom: '100%',
+		left: '-2px',
+		padding: '0 5px',
+		borderRadius: '4px 4px 4px 0',
+		color: 'var(--background)',
+		font: "500 11px/17px 'Inter Variable', sans-serif",
+		transition: 'none',
+		pointerEvents: 'none',
+		animation: 'name 2.5s'
+	},
+
 	'.cm-problem': {
 		textDecoration: 'underline wavy var(--destructive) 1px',
 		textUnderlineOffset: '4px'

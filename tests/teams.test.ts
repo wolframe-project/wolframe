@@ -281,3 +281,12 @@ test('a copy can go into a team', () => {
 	const id = copy('wim', create('wim', 'T'), 'C', teamKey(t));
 	expect(info('ann', id)).toMatchObject({ role: 'owner', team: t });
 });
+test('who has a document only because it was shared with them', () => {
+	const t = createTeam('ann', 'Physics', 'physics-guest');
+	setTeamMember('ann', t, 'bob', 'read');
+	const [mine, ours] = [create('ann', 'M'), create('ann', 'O', undefined, teamKey(t))];
+	for (const d of [mine, ours]) for (const u of ['bob', 'eve']) setMember('ann', d, u, 'read');
+	const guest = (u: string, d: string) => info(u, d)!.guest;
+	expect([guest('ann', mine), guest('bob', mine), guest('eve', mine)]).toEqual([0, 1, 1]);
+	expect([guest('ann', ours), guest('bob', ours), guest('eve', ours)]).toEqual([0, 0, 1]);
+});

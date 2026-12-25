@@ -1,19 +1,12 @@
 // Each user has a namespace for their packages, made from their name: `@markus/sheet:1.0.0`, and each
 // team one that was chosen. It is given once and kept, or imports would break.
+import { asName } from '#lib/package.ts';
 import { db } from './db.ts';
 
 /** `@preview` is Typst Universe, `@local` the packages on one's own computer. */
 const NOT_OURS = ['preview', 'local'];
 
-/** Typst reads only names like these; what doesn't fit becomes a hyphen. */
-const readable = (user: string) =>
-	user
-		.normalize('NFKD')
-		.replace(/\p{M}/gu, '')
-		.toLowerCase()
-		.replace(/[^a-z0-9_-]+/g, '-')
-		.replace(/^[^a-z]+|-+$/g, '')
-		.slice(0, 50) || 'user';
+const readable = (user: string) => asName(user) || 'user';
 
 /** Of a user, or of a team as `team:<id>`, which has one since it was made. */
 export function namespaceOf(user: string): string {

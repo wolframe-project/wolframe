@@ -1,17 +1,21 @@
 <script lang="ts">
 	// Releasing a package: what goes out, what is in the way, and what was released before.
-	import type { Component } from 'svelte';
+	import { untrack, type Component } from 'svelte';
 	import CircleX from '@lucide/svelte/icons/circle-x';
 	import Download from '@lucide/svelte/icons/download';
+	import Lock from '@lucide/svelte/icons/lock';
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
 	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
 	import { api, attempt, count } from '#lib/api.ts';
 	import { nextVersions, setVersion } from '#lib/package.ts';
-	import type { Status } from '#lib/server/own.ts';
+	import { allow, same } from '#lib/reach.ts';
+	import type { Effect, Reach, Status } from '#lib/server/own.ts';
 	import { when } from '#lib/when.ts';
 	import type { Workspace } from '#lib/workspace.svelte.ts';
 	import ImportLine from './app/ImportLine.svelte';
+	import Note from './app/Note.svelte';
 	import Sheet from './app/Sheet.svelte';
+	import ReachPicker from './ReachPicker.svelte';
 	import { Button } from './ui/button/index.ts';
 
 	let { ws, open = $bindable() }: { ws: Workspace; open: boolean } = $props();
@@ -34,9 +38,22 @@
 	];
 	let kind = $state(0);
 	let busy = $state(false);
+	const now = $derived<Reach>(p?.reach ?? { who: 'own', teams: [] });
+	let reach = $state.raw<Reach>({ who: 'own', teams: [] });
+	let means = $state.raw<Effect | null>(null);
 	$effect(() => {
-		if (open) kind = 0;
+		if (!open) return;
+		untrack(() => {
+			kind = 0;
+			reach = now;
+		});
 	});
+	const other = $derived(!same(reach, now));
+	/** Chosen teams, but none is chosen. */
+	const nowhere = $derived(reach.who === 'teams' && !reach.teams.length);
+	const whose = $derived(ws.info?.team ? `admins of ${ws.info.ownerName}` : ws.info?.ownerName);
+
+	const anyway = $derived(errors || means?.needs.length ? ' anyway' : '');
 
 	const inTheWay = $derived.by(() => {
 		if (p?.fault) return p.fault;
@@ -75,7 +92,11 @@
 	const release = (version: string) =>
 		run(async () => {
 			await sent();
-			ws.pack = await api<Status>('POST', `/api/doc/${ws.sync.id}/release`, { version });
+			ws.pack = await api<Status>('POST', `/api/doc/${ws.sync.id}/release`, { version, reach });
+		});
+	const setReach = () =>
+		run(async () => {
+			ws.pack = await api<Status>('PATCH', `/api/doc/${ws.sync.id}/package`, { reach });
 		});
 	function number() {
 		setVersion(ws.files, full, next[kind], (text, id) => ws.undoOf(text, id));
@@ -83,15 +104,13 @@
 </script>
 
 {#snippet note(Icon: Component<{ class?: string }>, text: string, bad = false, more = '')}
-	<div
-		class={['mt-3 flex gap-2.25 rounded-[9px] px-3 py-2.25', bad ? 'bg-destructive/8' : 'bg-muted']}
-	>
-		<Icon class="mt-0.5 size-3.75 shrink-0 {bad ? 'text-destructive' : ''}" />
-		<span class="min-w-0 flex-1 wrap-anywhere">
-			{text}
-			{#if more}<span class="block max-h-24 overflow-auto text-muted-foreground">{more}</span>{/if}
-		</span>
-	</div>
+	<Note icon={Icon} {bad}>
+		{text}
+		{#if more}<span class="block max-h-24 overflow-auto text-muted-foreground">{more}</span>{/if}
+	</Note>
+{/snippet}
+{#snippet where()}
+	<ReachPicker doc={ws.sync.id} name={p!.name!} ofTeam={p!.team} bind:value={reach} bind:means />
 {/snippet}
 {#snippet earlier()}
 	{#if p?.releases.length}
@@ -134,13 +153,22 @@
 	<Sheet {open} {title} {close}>
 		{#if released && !p.changed}
 			{@render about('Nothing has changed since then.')}
+			{#if owner && p.reach}
+				{@render where()}
+				{#if !other}
+					{@render note(
+						Lock,
+						'Documents that use a version already keep it, also when you allow less.'
+					)}
+				{/if}
+			{/if}
 			<ImportLine name={full} version={p.version!} />
 			{@render earlier()}
 		{:else if !owner}
 			{@render about(
 				released
-					? `${p.version} is released and stays as it is. Only ${ws.info?.owner} can release the changes since then.`
-					: `Only ${ws.info?.owner} can release it. Until then, only people who can open this document can import it.`
+					? `${p.version} is released and stays as it is. Only ${whose} can release the changes since then.`
+					: `Only ${whose} can release it. Until then, only people who can open this document can import it.`
 			)}
 			{#if inTheWay}{@render note(CircleX, inTheWay, true)}
 			{:else}<ImportLine name={full} version={p.version!} />{/if}
@@ -163,20 +191,23 @@
 					</label>
 				{/each}
 			</div>
+			{@render where()}
 			{@render notes()}
 			{@render earlier()}
 		{:else}
-			{@render about(
-				'From then on this version never changes. Everyone who can sign in here can import it.'
-			)}
+			{@render about('From then on this version never changes.')}
 			{#if inTheWay}{@render note(CircleX, inTheWay, true)}
 			{:else}
+				{@render where()}
 				{@render notes()}
 				<ImportLine name={full} version={p.version!} />
 			{/if}
 		{/if}
 		{#snippet buttons()}
-			{#if !owner || (released && !p.changed)}
+			{#if owner && released && !p.changed && other}
+				<Button variant="ghost" class="text-muted-foreground" onclick={close}>Cancel</Button>
+				<Button disabled={busy || nowhere} onclick={setReach}>{allow(reach.who, p.team)}</Button>
+			{:else if !owner || (released && !p.changed)}
 				<Button onclick={close}>Done</Button>
 			{:else}
 				<Button variant="ghost" class="text-muted-foreground" onclick={close}>Cancel</Button>
@@ -193,7 +224,7 @@
 						Only change the number
 					</Button>
 					<Button
-						disabled={busy || sending}
+						disabled={busy || sending || nowhere}
 						onclick={() => {
 							const version = next[kind];
 							void attempt(async () => {
@@ -202,14 +233,14 @@
 							});
 						}}
 					>
-						Release {next[kind]}{errors ? ' anyway' : ''}
+						Release {next[kind]}{anyway}
 					</Button>
 				{:else if inTheWay}
 					<Button variant="outline" onclick={openToml}>Open typst.toml</Button>
 					<Button disabled>Release{p.fault ? '' : ` ${p.version}`}</Button>
 				{:else}
-					<Button disabled={busy || sending} onclick={() => release(p.version!)}>
-						Release {p.version}{errors ? ' anyway' : ''}
+					<Button disabled={busy || sending || nowhere} onclick={() => release(p.version!)}>
+						Release {p.version}{anyway}
 					</Button>
 				{/if}
 			{/if}

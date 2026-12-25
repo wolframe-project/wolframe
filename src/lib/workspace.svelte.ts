@@ -72,6 +72,7 @@ export class Workspace {
 		this.sync = openDoc(user, id);
 		this.#release = holdOpen(user);
 		this.#map.observeDeep(this.#onChange);
+		this.sync.onmeta = () => void this.refresh();
 		void this.refresh();
 	}
 	get #map() {

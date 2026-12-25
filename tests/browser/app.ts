@@ -828,7 +828,7 @@ await run([
 			const { id } = (await made.json()) as { id: string };
 			const r = await theirs(`/api/doc/${id}/release`, {
 				method: 'POST',
-				body: '{"version":"1.0.0"}'
+				body: '{"version":"1.0.0","reach":{"who":"public"}}'
 			});
 			equal(r.status, 200);
 			await open(

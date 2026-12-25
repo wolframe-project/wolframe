@@ -261,6 +261,11 @@ describe('before it is changed', () => {
 		expect(await left(reach('own'))).toEqual({ docs: [named], more: 2, versions: ['1.0.0'] });
 		expect(await left(reach('all-teams'))).toEqual({ docs: [], more: 2, versions: ['1.0.0'] });
 		expect(await left(reach('public'))).toEqual({ docs: [], more: 0, versions: [] });
+		const less = async (r: Reach) => (await effect('ann', id, r)).less;
+		expect([await less(reach('all-teams')), await less(reach('public'))]).toEqual([true, false]);
+		setReach('ann', id, reach('teams', team));
+		expect(await less(reach('teams', team, other))).toBe(false);
+		expect(await less(reach('teams', other))).toBe(true);
 		setReach('ann', id, reach('own'));
 		// they are out already
 		expect((await left(reach('own'))).more).toBe(0);
@@ -285,8 +290,8 @@ describe('before it is changed', () => {
 			'#import "@ann/colors:1.0.0"\n#import "@ann/draft:1.0.0"\n#import "@preview/x:1.0.0"';
 		const id = pack('ann', 'sheet', 'ann', '1.0.0', lib);
 		const needs = async (r: Reach) => (await effect('ann', id, r)).needs;
-		const draft = { spec: '@ann/draft:1.0.0', released: false };
-		const colors = { spec: '@ann/colors:1.0.0', released: true };
+		const draft = { spec: '@ann/draft:1.0.0', released: false, own: false };
+		const colors = { spec: '@ann/colors:1.0.0', released: true, own: false };
 		expect(await needs(reach('own'))).toEqual([]);
 		expect(await needs(reach('teams', team))).toEqual([draft]);
 		for (const r of [reach('teams', team, other), reach('all-teams'), reach('public')])

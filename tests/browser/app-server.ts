@@ -20,30 +20,39 @@ export async function app() {
 		dir
 	);
 	const as = server.as('markus');
+	/** One address for each person: whoever opens it is signed in under that name. */
+	const others = new Map<string, ReturnType<typeof proxyFor>>();
 	/** Requests that get this status instead of an answer, by a part of their address. */
 	const blocked = new Map<string, number>();
-	const proxy = Bun.serve({
-		port: 0,
-		hostname: '127.0.0.1',
-		idleTimeout: 0,
-		async fetch(req) {
-			for (const [part, status] of blocked)
-				if (req.url.includes(part)) return new Response('', { status });
-			const u = new URL(req.url);
-			const r = await as(u.pathname + u.search, {
-				method: req.method,
-				headers: Object.fromEntries([...req.headers].filter(([k]) => k !== 'host')),
-				body: req.body ? await req.arrayBuffer() : undefined,
-				signal: req.signal
-			});
-			const headers = new Headers(r.headers);
-			headers.delete('content-encoding'); // fetch has unpacked it
-			headers.delete('content-length');
-			return new Response(r.body, { status: r.status, headers });
-		}
-	});
+	const proxyFor = (as: ReturnType<typeof server.as>) =>
+		Bun.serve({
+			port: 0,
+			hostname: '127.0.0.1',
+			idleTimeout: 0,
+			async fetch(req) {
+				for (const [part, status] of blocked)
+					if (req.url.includes(part)) return new Response('', { status });
+				const u = new URL(req.url);
+				const r = await as(u.pathname + u.search, {
+					method: req.method,
+					headers: Object.fromEntries([...req.headers].filter(([k]) => k !== 'host')),
+					body: req.body ? await req.arrayBuffer() : undefined,
+					signal: req.signal
+				});
+				const headers = new Headers(r.headers);
+				headers.delete('content-encoding'); // fetch has unpacked it
+				headers.delete('content-length');
+				return new Response(r.body, { status: r.status, headers });
+			}
+		});
+	const proxy = proxyFor(as);
+	const address = (p: typeof proxy) => p.url.href.replace(/\/$/, '');
 	return {
-		url: proxy.url.href.replace(/\/$/, ''),
+		url: address(proxy),
+		urlOf(user: string) {
+			if (!others.has(user)) others.set(user, proxyFor(server.as(user)));
+			return address(others.get(user)!);
+		},
 		blocked,
 		server,
 		as,
@@ -61,7 +70,7 @@ export async function app() {
 			return ((await r.json()) as { id: string }).id;
 		},
 		async stop() {
-			await proxy.stop(true);
+			await Promise.all([proxy, ...others.values()].map((p) => p.stop(true)));
 			await server.stop();
 		}
 	};

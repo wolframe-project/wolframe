@@ -302,7 +302,11 @@ export class Sync {
 			this.#cursorTimer = undefined;
 			if (this.here.alone || this.#closed || !this.#events) return;
 			if (this.#pending.length) return; // `#push` comes back to it
-			const body = JSON.stringify({ client: this.client, cursor: this.here.cursor });
+			const body = JSON.stringify({
+				client: this.client,
+				cursor: this.here.cursor,
+				file: this.here.file
+			});
 			this.net
 				.fetch(`/api/doc/${this.id}/here`, {
 					method: 'POST',
@@ -496,8 +500,8 @@ export class Sync {
 			this.#update();
 		}
 	}
-	/** Nobody takes a document from its owner (an admin of a team isn't one): the server has lost it (restored from a backup), and
-	 *  this copy may be the last one. */
+	/** Nobody takes a document from its owner (an admin of a team isn't one): the server has lost it
+	 *  (restored from a backup), and this copy may be the last one. */
 	#orphaned() {
 		if (this.#remembered !== 'owner' || this.#orphan || !this.doc.getMap('files').size) return;
 		this.#orphan = this.#full = true;
