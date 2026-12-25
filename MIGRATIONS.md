@@ -2,6 +2,13 @@
 
 Newest first. Each entry says what changed, whether existing data keeps working, and what to do when upgrading.
 
+## 2026-12-25: Round 5, history
+
+**No action needed.** The database is extended at the first start. An older version of Wolframe still runs with it. The history also covers what was written before.
+
+- New table `marks`: names of versions, and which edits went back to an earlier one.
+- New environment variable `ADMIN_GROUP`: whoever is in this group can list all documents and download them. Without it nobody can. The proxy has to set `Remote-Groups` itself with every request, or anybody could claim to be in it.
+
 ## 2026-12-25: Round 4, writing together
 
 **No action needed.** The database is extended at the first start, which reads every document once if there are releases. Going back to an older version works, but documents of teams can't be opened there, and every release is for everybody again.
