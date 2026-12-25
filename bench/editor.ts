@@ -1,4 +1,5 @@
-// Measures the real editor in the built app: `bun bench/editor.ts [firefox|chromium] [thesis|slides] [end]`.
+// Measures the real editor in the built app: `bun bench/editor.ts [firefox|chromium] [thesis|slides] [end] [together]`.
+// `together`: somebody else writes in the same file meanwhile, in a browser of their own.
 // `end`: at the end of a paragraph, where a space changes nothing, and with code that is wrong until it is finished.
 // From a letter typed until the page with it is painted. Results go to docs/round-0.md by hand.
 import { chromium, firefox } from 'playwright-core';
@@ -18,8 +19,26 @@ const a = await app();
 const browser = await (args.includes('chromium') ? chromium : firefox).launch();
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
 page.on('pageerror', (e) => console.log('page error', e.message));
-await page.goto(`${a.url}/d/${await a.doc(files)}`);
+const id = await a.doc(files);
+await page.goto(`${a.url}/d/${id}`);
 await page.waitForSelector('[data-page]', { timeout: 60_000 });
+let other: Awaited<ReturnType<typeof chromium.launch>> | undefined;
+if (args.includes('together')) {
+	await a.as(`/api/doc/${id}/member/ana`, { method: 'PUT', body: '{"role":"write"}', headers: { 'content-type': 'application/json' } });
+	other = await chromium.launch();
+	const ana = await other.newPage();
+	await ana.goto(`${a.urlOf('ana')}/d/${id}`);
+	await ana.waitForSelector('[data-page]', { timeout: 60_000 });
+	await ana.evaluate(
+		({ path, at }) => {
+			const ws = (document.querySelector('[data-workspace]') as any).workspace;
+			ws.goto('/' + path, at);
+			// about 200 letters a minute
+			setInterval(() => document.execCommand('insertText', false, 'and so '[(ws.n = (ws.n ?? 0) + 1) % 7]), 300);
+		},
+		{ path, at: files[path].length }
+	);
+}
 const r = await page.evaluate(
 	async ({ path, at, N, end }) => {
 		const ws = (document.querySelector('[data-workspace]') as any).workspace;
@@ -71,6 +90,7 @@ console.log(
 );
 const t1 = performance.now();
 await browser.close();
+await other?.close();
 const t2 = performance.now();
 await a.stop();
 console.log(`closing the browser ${(t2 - t1).toFixed(0)} ms, the server ${(performance.now() - t2).toFixed(0)} ms`);

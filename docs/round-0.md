@@ -63,3 +63,12 @@ Measured with `bun bench/editor.ts [firefox|chromium] [thesis|slides] [end]` in 
 - **A closing bracket typed over** went to the core as a deletion and an insertion, and Typst read the whole file anew in between (about 370 ms). It is one edit now.
 
 **Known limit, the deck**: about one letter in ten at the end of a paragraph takes 300–400 ms, mostly the first one after a space. Typst runs out of numbers for the parts of the text there and numbers most of the file again, so 42 of 76 pages are laid out anew. This is inside Typst; the main thread isn't blocked by it (6 ms), so typing itself doesn't stutter.
+
+## After round 4
+
+Again the thesis, typing inside a paragraph (n=50, median / p95 / slowest in ms):
+
+| | Firefox | Chromium |
+|---|---|---|
+| Alone | 76 / 78 / 94 | 72 / 76 / 85 |
+| While somebody else types in the same file | 76 / 110 / 111 | 73 / 102 / 107 |

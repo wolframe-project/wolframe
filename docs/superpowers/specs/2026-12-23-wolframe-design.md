@@ -24,7 +24,7 @@ Commonplace is single-user: whoever passes Authelia can reach mail, calendar and
 - A document is one item containing its files, and is the unit of sharing
 - Everyone Authelia lets in may create documents; the admin's only extra right is the archive download
 - The namespace is one for the whole server: `wolframe`
-- "Release" freezes a package version and offers it to everyone signed in; before that, only people the package is shared with can use it
+- "Release" freezes a package version, for the documents its owner chooses; before that, only people the package is shared with can use it
 
 **Not goals**: public links, accounts or passwords of its own, comments and suggestions, a visual (WYSIWYG) editor, Git sync, an iPad app.
 
@@ -74,11 +74,13 @@ Interface (all called in a worker):
 One `Y.Doc` per document: a `files` map from file id to `{ path, text: Y.Text }` or `{ path, blob: hash }`. Renames and new files therefore sync like text does. Yjs is used from round 1, so co-writing needs no conversion.
 
 SQLite tables:
-- `documents(id, owner, title, main, created, edited)`
+- `documents(id, owner, title, main, created, edited)`: `owner` is a user or `team:<id>`
 - `updates(doc, seq, user, at, data)`: append-only and **kept** (history needs it). Loading uses the latest snapshot plus the updates after it
 - `snapshots(doc, seq, at, data)`: made when a document has been idle; a cache, never a reason to delete updates
 - `members(doc, user, role)`: role is `write` or `read`
-- `packages(name, doc)`: a name belongs to a document from its first release
+- `teams(id, name, created)`, `team_members(team, user, role)`: role is `admin`, `write` or `read`
+- `packages(name, doc, reach)`: a name belongs to a document from its first release; `package_teams(name, team)`: the chosen teams
+- `uses(doc, name, version)`: releases a document has used, and keeps
 - `releases(name, version, by, at, blob, doc, seq, data, digest)`, unique by name and version; outlives its document
 - `manifests(doc, name, version, data)`: what `typst.toml` says, written with every change
 - `users(name, display, seen)`: filled from Authelia's headers, no credentials
@@ -107,6 +109,7 @@ Pictures, fonts and PDFs are blobs by content hash in `DATA_DIR/blobs`. The nigh
 - One exception to all this: `GET /api/list`, `GET /api/search` and `GET /api/picture` (for Commonplace) check only their own token, and only read.
 - **Before the first co-writer gets an account**: restrict the Authelia rules of Commonplace, and of every other service behind the same Authelia, to Markus. Commonplace's README describes a rule without a user, which lets every account in.
 - **Admin** (`ADMIN_USER`, an Authelia name; unset = nobody): a page listing every document's title, owner and last edit, each with "Download archive" (ZIP of the current files, without history). It is a route of its own that checks for the admin; `access()` doesn't know the admin, so no other route opens up. If an owner leaves, the ZIP is imported as a new document. Each download is written to the server's log.
+- **Teams** (round 4): a team owns documents, folders and a namespace. Its admins count as `owner` of its documents. Whoever has two roles gets the higher one. A team always has an admin.
 - Only the owner shares, deletes and releases. Sharing means typing an Authelia name; names seen before are suggested.
 - Links in the preview open only for `http(s)` and `mailto`; a CSP covers the rest, since co-writers' content is drawn as SVG.
 
@@ -115,7 +118,7 @@ Pictures, fonts and PDFs are blobs by content hash in `DATA_DIR/blobs`. The nigh
 - `@preview/…`: the server downloads a package once from Typst Universe, keeps it in `DATA_DIR/packages` and serves it. Its index feeds the completion.
 - `@markus/name:1.0.0`: a document with a `typst.toml` is a package. The name is taken from there, the namespace from its owner's user name (Typst allows no second `/`, so not `@wolframe/markus/name`). A user gets a namespace once and keeps it; what Typst can't read becomes a hyphen, and one that is taken gets a number. The first release reserves the name for this document among those of its owner. Once the document is deleted for good, the owner can go on with the name from another one.
 - **Working copy**: a version that isn't released yet resolves to the live files, for people who can open the package document. For anyone else the error is "not found or not released", the same as for a name that doesn't exist. The sharing dialog warns when a document imports such a package.
-- **Release**: stores a frozen copy, usable by everyone signed in. From then on that version always means the frozen copy, also for its owner; the editor suggests raising the version. Releases stay when their document is deleted.
+- **Release**: stores a frozen copy. **Where it may be used** (round 4) is chosen for the package: documents of its owner (always), of chosen teams, of all the owner's teams, of a team's members, or all. The importing document counts, not the reader, and what a document has used it keeps. From then on that version always means the frozen copy, also for its owner; the editor suggests raising the version. Releases stay when their document is deleted.
 - **Outside Wolframe**: a package can be downloaded as a folder for Typst's local package directory (`typst/packages/<namespace>/<name>/<version>`), so the imports also compile with the Typst CLI. The ZIP of a document brings the packages it imports in `typst-packages/`.
 - **In the trash**: a working copy still resolves for those who could open the document, with a warning at the import that says until when, and "Restore" for its owner. It isn't offered for new imports.
 - **Changes arrive**: a document that imports a working copy, or a package that isn't there, asks every 3 seconds while it is visible.
@@ -163,7 +166,9 @@ Document list, file list (new, rename, move, upload, drop), editor, preview, err
 
 **3. Own packages.** `typst.toml`, own namespaces, releases, download, completion for them.
 
-**4. Co-writers.** The admin's archive page, sharing dialog, roles, live edits, names and cursors, "who changed what lately" from the update log, going back to an earlier state.
+**4. Writing together.** Sharing, teams, roles, live edits, names and cursors, where a package may be used.
+
+**5. History.** "Who changed what lately" from the update log, going back to an earlier state, the admin's archive page.
 
 ## First steps after approval
 

@@ -2,6 +2,15 @@
 
 Newest first. Each entry says what changed, whether existing data keeps working, and what to do when upgrading.
 
+## 2026-12-25: Round 4, writing together
+
+**No action needed.** The database is extended at the first start, which reads every document once if there are releases. Going back to an older version works, but documents of teams can't be opened there, and every release is for everybody again.
+
+- New tables `teams` and `team_members`. `documents.owner`, `folders.user`, `placed.user` and `namespaces.user` can now be a team, as `team:<id>`. User names that start with `team:` can't sign in.
+- `packages.reach` and the new table `package_teams`: where the releases of a package may be used. What was released before stays usable for everybody, new packages start with their owner's documents only.
+- New table `uses`: which releases a document has used, and keeps. Filled once for existing documents (`PRAGMA user_version` is 3 afterwards).
+- A shared document lies in folders of its owner only. Until now everybody could put it into their own; for them it is under "Shared with me" now.
+
 ## 2026-12-24: Own packages carry their owner's name
 
 **Only if you already use own packages:** change `@wolframe/<name>` to `@<user>/<name>` in the documents that import them, and release them again. Releases made before this can't be imported any more. An older version of Wolframe can't find packages released from now on.

@@ -1,15 +1,15 @@
 # Wolframe
 
-Typst editor: SvelteKit (client-side only) + Bun + SQLite, Typst as WASM in a worker, Yjs for the text. Design and plans are in `docs/superpowers/`, the approved look in `docs/design-round-1.md` to `docs/design-round-3.md`.
+Typst editor: SvelteKit (client-side only) + Bun + SQLite, Typst as WASM in a worker, Yjs for the text. Design and plans are in `docs/superpowers/`, the approved look in `docs/design-round-1.md` to `docs/design-round-4.md`.
 
 Run everything through `nix develop -c …`. Only bun, all dependencies are devDependencies (the build bundles them). Checks are listed in `README.md`.
 
 ## Rules
 
 - **New or changed screens, dialogs and states go into the design artifact first and need Markus's OK** (`docs/design-round-1.md`).
-- Every document route calls `need()` or `access()` (`server/access.ts`), nothing else decides who may do what. `access(…, true)` also lets members use what is in the trash: only for imports. No access and no such document give the same 404. The routes for Commonplace (`server/token.ts`) check only their token, show only what the named user can open, and only read.
+- Every document route calls `need()` or `access()` (`server/access.ts`), nothing else decides who may do what. `documents.owner` is a user or `team:<id>`; an admin of the team counts as `owner`. After a change of roles call `recheck()` (`server/events.ts`), or open streams go on. `access(…, true)` also lets members use what is in the trash: only for imports. No access and no such document give the same 404. The routes for Commonplace (`server/token.ts`) check only their token, show only what the named user can open, and only read.
 - `updates` is append-only. Nothing deletes from it except the purge of the trash after 30 days.
-- A release (`releases`) is never changed or deleted, and outlives its document. Only `src/lib/server/own.ts` decides who gets which package; not there, not released and not yours give the same 404.
+- A release (`releases`) is never changed or deleted, and outlives its document. Only `src/lib/server/own.ts` decides who gets which package, with `reach.ts` for where it may be used: the importing document counts (`?doc=`), not who reads it. What it has used (`uses`) it keeps. Not there, not released and not yours give the same 404.
 - Changes of the database or of the shape of a document go into `MIGRATIONS.md`.
 - Tests, dev servers and builds get a scratch `DATA_DIR`.
 - Firefox first, then Chrome: every browser test runs in both.
@@ -23,7 +23,8 @@ Run everything through `nix develop -c …`. Only bun, all dependencies are devD
 - `src/lib/sync.ts`: keeps browser, IndexedDB and server equal. `src/lib/server/docs.ts` is the other side.
 - `src/lib/core/client.svelte.ts`: keeps the worker equal to the `Y.Doc`, one compile at a time.
 - `src/lib/workspace.svelte.ts`: one open document; the components in `src/lib/components` work on it.
-- `src/lib/library.svelte.ts` + `DocList.svelte`: the documents page.
+- `src/lib/here.ts` + `server/here.ts`: who has a document open, and where. Only in memory; names come from the server.
+- `src/lib/library.svelte.ts` + `DocList.svelte`: the documents page. `placeOf()` says whether a document is the user's, shared with them, or a team's.
 
 ## Good to know
 
@@ -34,5 +35,7 @@ Run everything through `nix develop -c …`. Only bun, all dependencies are devD
 - A package that isn't released is the document as it is now: the answer has the header `x-working-copy`, and open documents ask for it every 3 seconds (`#lookNow` in `client.svelte.ts`).
 - Pages are changed in place (`src/lib/patch.ts`): replacing them froze Firefox for half a second.
 - Leaving a page: Chromium ends the event stream first and throws away IndexedDB's last writes. `Sync.leaving` therefore sends without asking and also writes to `localStorage`.
+- A cursor is sent only after the text it stands in, or the others can't place it (`#moved` in `sync.ts`).
+- Only the copy of someone's own document brings back what the server has lost (`#orphaned`): `state` says `own`. A removed team admin's must not.
 - The content security policy is in `vite.config.ts`; the browser tests fail when it blocks something.
 - `sed` inside `nix develop` may be GNU's, outside it is the Mac's.

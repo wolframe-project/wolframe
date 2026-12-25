@@ -2,6 +2,7 @@
 
 A self-hosted editor for [Typst](https://typst.app): text on the left, the finished pages on the right, updated while you type. Typst runs in the browser, the server only keeps the documents.
 
+- Writing together: share a document or work as a team, see each other's cursors, and who is in which file
 - Documents in folders, search in titles and text, ZIP in and out, a trash for 30 days
 - Several files per document, pictures, your own fonts, packages from Typst Universe
 - Own packages: write a layout once, `#import "@your-name/package:1.0.0"` in every document, start new ones from its template
@@ -13,12 +14,29 @@ For Firefox and Chrome. Safari was much slower in tests ([measurements](docs/rou
 
 > **No login in the app.** Wolframe takes the user's name from [Authelia](https://www.authelia.com) through the reverse proxy. It doesn't start without `PROXY_SECRET`, and answers nobody who doesn't send it.
 
+## Writing together
+
+**"Share…"** adds single people to a document, by the user name they sign in with. They can write, or only read. Nobody is asked or told: they can open it at once and find it under "Shared with me".
+
+**A team** has documents, folders and packages of its own; anyone can make one. Its documents belong to the team, not to whoever wrote them.
+
+|                                                   | Admin | Can write | Can read |
+| ------------------------------------------------- | ----- | --------- | -------- |
+| Open the team's documents                         | ✓     | ✓         | ✓        |
+| Write, make new ones, folders, bring in one's own | ✓     | ✓         |          |
+| Share, delete, release, take out of the team      | ✓     |           |          |
+| Add and remove people, rename or delete the team  | ✓     |           |          |
+
+A team always has an admin, and can only be deleted when it has no documents left. Whoever is taken out can't open anything any more, at once; what they hadn't sent yet they can still save for themselves. Everyone who can sign in can see the names of the others who have.
+
 ## Own packages
 
 A document with a [`typst.toml`](https://github.com/typst/packages/blob/main/docs/manifest.md) at its top is a package; "New" → "New package…" makes one with a small example in it. Others import it as `@<user>/<name>:<version>`, e.g. `@anna/sheet:1.0.0`. The part for the user is made from the user name of the document's owner, once and for good; what Typst can't read in it becomes a hyphen (`anna.b` → `anna-b`).
 
 - **Until a version is released** it is the document as it is now: whoever can open the document can import it, and open documents follow its changes within seconds.
-- **"Release…" freezes the version** for everybody who can sign in. It never changes again and can't be deleted, not even with its document. All files of the document are in it. What you change afterwards needs a new number, which the dialog writes for you. Of your documents, only this one can release under the name from then on.
+- **"Release…" freezes the version.** It never changes again and can't be deleted, not even with its document. All files of the document are in it. What you change afterwards needs a new number, which the dialog writes for you. Of your documents, only this one can release under the name from then on.
+- **Where it can be used** is chosen in the same dialog and can be changed later, for all versions at once: in my documents, my teams' documents, chosen teams' documents, or all; for a team's package in its documents, its members' documents too, or all. The document that imports it counts, not who reads it. A version that a document uses already it keeps for good; the dialog names the documents that get no newer ones.
+- **Whoever can write in a document** can import what may be used there, and so read that package's files.
 - **In the trash** a package that isn't released still works where it is imported, with a warning, until it is gone for good after 30 days.
 - **Templates**: the folder named under `[template]` is what "New" → "From a template…" copies.
 - **Without Wolframe**: the ZIP of a document brings its packages along (`typst compile --package-path typst-packages main.typ`). A release can also be downloaded in the release dialog; unpack it into Typst's folder for local packages (`~/.local/share/typst/packages`, on a Mac `~/Library/Application Support/typst/packages`), and `@<user>/…` works in every document on that computer.
@@ -125,7 +143,8 @@ bun run check && bun run lint && bun run test
 bun tests/browser/core.ts            # the compiler in Firefox and Chromium
 bun tests/browser/editor.ts          # the editor, in the built app
 bun tests/browser/app.ts             # documents, files, top bar
-bun bench/editor.ts firefox thesis   # how fast a page follows a letter
+bun tests/browser/together.ts        # several people at once: sharing, teams, cursors
+bun bench/editor.ts firefox thesis   # how fast a page follows a letter (`together`: while somebody else writes)
 ```
 
 The browser tests need Playwright's browsers: `bunx playwright-core install firefox chromium`. `bun run build` opens a database, so give it a scratch `DATA_DIR`.
