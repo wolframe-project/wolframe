@@ -4,7 +4,12 @@ import { timingSafeEqual } from 'node:crypto';
 import { error } from '@sveltejs/kit';
 import { db } from './db.ts';
 
-export type User = { name: string; display: string };
+export type User = {
+	name: string;
+	display: string;
+	/** In the group `ADMIN_GROUP`: may use the archive (`admin.ts`), and nothing more. */
+	admin?: true;
+};
 export type Role = 'owner' | 'write' | 'read';
 
 /** Something that is not possible; the message is for the user. */
@@ -35,15 +40,26 @@ function utf8(s: string) {
 	}
 }
 
+/** Authelia's groups, separated by commas. The proxy always sets them itself. */
+function isAdmin(req: Request) {
+	const group = process.env.ADMIN_GROUP?.trim();
+	const groups = utf8(req.headers.get('remote-groups') ?? '').split(',');
+	return !!group && groups.some((g) => g.trim() === group);
+}
+
 export function userOf(req: Request): User | null {
 	const name = req.headers.get('remote-user');
 	if (name && !name.startsWith(TEAM) && fromProxy(req)) {
 		const display = req.headers.get('remote-name');
-		return { name: utf8(name), display: display ? utf8(display) : utf8(name) };
+		return {
+			name: utf8(name),
+			display: display ? utf8(display) : utf8(name),
+			...(isAdmin(req) && { admin: true })
+		};
 	}
 	// asked for by name: a server started without NODE_ENV is no development server
 	const dev = process.env.NODE_ENV === 'development' && process.env.DEV_USER;
-	return dev ? { name: dev, display: dev } : null;
+	return dev ? { name: dev, display: dev, ...(process.env.ADMIN_GROUP && { admin: true }) } : null;
 }
 
 /** The highest role of `$user` on a document `d`, as a number: 3 owner, 2 write, 1 read, 0 none.
