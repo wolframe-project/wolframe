@@ -9,6 +9,11 @@ Approved by Markus on 2026-12-25: [Wolframe: history](https://claude.ai/artifact
 - "You can only read now" is said to whoever was lowered to reader, "no longer have access" only to whoever was removed.
 - Moving a document out of a team names who can't open it any more. The roles in the sharing dialog say what they see of the history.
 
-Added afterwards, waiting for an OK: a version with errors has no pages and says why; the line below the list that says how long versions without a name are kept.
+Added afterwards, **waiting for an OK**:
+
+- A version with errors has no pages and says why.
+- The line below the list that says how long versions without a name are kept, and the same in a document without earlier versions.
+- The question before bringing back says when it waits for the connection.
+- "Not brought back, the server can't be reached": nothing is brought back at some later moment, when it would go over new text.
 
 A screen, state or dialog that is missing there, or has to look different, goes into the artifact first and waits for an OK.

@@ -25,8 +25,10 @@ export class Past {
 	versions = $state.raw<Version[] | null>(null);
 	/** After this many days those without a name are gone. */
 	days = $state<number | null>(null);
-	/** The version that is looked at, by its last edit. */
+	/** The version that is looked at, by its last edit. Changes together with what is shown of it. */
 	seq = $state(0);
+	/** The one that was chosen: another one while it is loading. */
+	wanted = $state(0);
 	/** The id of the file that is looked at. */
 	open = $state('');
 	/** That version, and the one before it, once they are here. */
@@ -39,7 +41,7 @@ export class Past {
 	spot = $state.raw<{ at: number } | null>(null);
 
 	version = $derived(this.versions?.find((v) => v.seq === this.seq));
-	/** All files of the version, the changed ones first. Empty while it is loading. */
+	/** All files of the version, the changed ones first. */
 	files = $derived.by((): Shown[] => {
 		if (!this.#now || !this.#before) return [];
 		const [now, before] = [this.#now, this.#before].map(
@@ -69,6 +71,8 @@ export class Past {
 	/** What the compiler has: made equal to each version, so that it only lays out what differs. */
 	#shown = new Y.Doc();
 	#states = new Map<number, Promise<Y.Doc>>();
+	/** What `#before` is the state of. */
+	#from = 0;
 	#asked = 0;
 	#closed = false;
 	#release: () => void;
@@ -98,6 +102,11 @@ export class Past {
 		await attempt(async () => {
 			await (name ? api('PUT', url, { name }) : api('DELETE', url));
 			await this.load();
+			if (!this.versions || !this.seq) return;
+			// a name that is gone can join two versions, a new one makes two of one
+			const now = this.versions.findLast((v) => v.seq >= this.seq) ?? this.versions[0];
+			if (now && (now.seq !== this.seq || this.before(now.seq) !== this.#from))
+				await this.look(now.seq, this.open);
 		});
 	}
 
@@ -132,23 +141,28 @@ export class Past {
 
 	async look(seq: number, file?: string) {
 		const n = ++this.#asked;
-		this.seq = seq;
+		this.wanted = seq;
 		await attempt(async () => {
-			const [now, before] = await Promise.all([this.state(seq), this.state(this.before(seq))]);
+			const from = this.before(seq);
+			const [now, before] = await Promise.all([this.state(seq), this.state(from)]).catch((e) => {
+				// what is shown stays, and is what is chosen
+				if (n === this.#asked) this.wanted = this.seq;
+				throw e;
+			});
 			if (n !== this.#asked || this.#closed) return;
+			this.seq = seq;
+			this.#from = from;
 			this.#now = now;
 			this.#before = before;
 			become(this.#shown, now);
 			this.compiler ??= openCore(this.#shown, () => this.#main, this.blob, this.id);
 			this.open =
-				file ??
 				(
-					this.files.find((f) => f.id === this.open) ??
+					this.files.find((f) => f.id === (file ?? this.open)) ??
 					this.files.find((f) => f.kind !== 'same' && f.id === this.#main) ??
 					this.files.find((f) => f.kind !== 'same' && f.now?.text) ??
 					this.files[0]
-				)?.id ??
-				'';
+				)?.id ?? '';
 		});
 	}
 

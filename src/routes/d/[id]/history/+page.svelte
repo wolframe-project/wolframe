@@ -8,7 +8,7 @@
 	import type * as Y from 'yjs';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { attempt, Failed } from '#lib/api.ts';
+	import { attempt, count, Failed } from '#lib/api.ts';
 	import Grip from '#lib/components/app/Grip.svelte';
 	import BringBack from '#lib/components/BringBack.svelte';
 	import Changes from '#lib/components/Changes.svelte';
@@ -97,10 +97,6 @@
 	let width = $state(window.innerWidth);
 	const narrow = $derived(width < 1000);
 	let drawer = $state(false);
-	$effect(() => {
-		void past?.open;
-		untrack(() => (drawer = false));
-	});
 	const MIN = 280;
 	const left = $derived(narrow ? 0 : 300);
 	const right = $derived(
@@ -111,7 +107,10 @@
 </script>
 
 <svelte:head><title>{title ? `History of ${title}` : 'Wolframe'}</title></svelte:head>
-<svelte:window bind:innerWidth={width} />
+<svelte:window
+	bind:innerWidth={width}
+	onkeydown={(e) => e.key === 'Escape' && !e.defaultPrevented && (drawer = false)}
+/>
 
 {#if past}
 	{#key past}
@@ -164,8 +163,13 @@
 				<div class="pt-52 text-center">
 					<h2 class="mb-1.5 text-[17px] font-semibold">No earlier versions yet</h2>
 					<p class="mx-auto max-w-80 text-sm text-muted-foreground">
-						Everything you write is kept. Versions appear here as soon as there is something to
-						compare.
+						{#if past.days}
+							Versions without a name are kept for {count(past.days, 'day')}. New ones appear here
+							as soon as there is something to compare.
+						{:else}
+							Everything you write is kept. Versions appear here as soon as there is something to
+							compare.
+						{/if}
 					</p>
 				</div>
 			{:else if past.versions}
@@ -179,7 +183,7 @@
 							onclick={() => (drawer = false)}
 						></button>
 						<div class="absolute inset-y-0 left-0 z-10 w-75 shadow-panel">
-							<Versions {past} bringBack={ask} />
+							<Versions {past} bringBack={ask} picked={() => (drawer = false)} />
 						</div>
 					{/if}
 					<div class="min-w-0 flex-1"><Changes {past} {narrow} bringBack={one} /></div>

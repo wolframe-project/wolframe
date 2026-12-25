@@ -50,7 +50,9 @@
 	title="Bring back the version of {what ? moment(what.version.at) : ''}?"
 	{close}
 >
-	{#if ready && !rows.length}
+	{#if !ready}
+		<p class="mt-1.5 text-muted-foreground">Waiting for the connection to the server…</p>
+	{:else if !rows.length}
 		<p class="mt-1.5 text-muted-foreground">The document is the same as this version.</p>
 	{:else}
 		<p class="mt-1.5 text-muted-foreground">

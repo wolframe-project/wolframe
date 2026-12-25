@@ -31,8 +31,8 @@ const LONGEST_SV = 1500;
 class Trouble extends Error {
 	constructor(
 		readonly status: 'offline' | 'signin' | 'refused',
-		/** Refused, but not to read. */
-		readonly lowered = false
+		/** It was an edit that was refused. */
+		readonly edit = false
 	) {
 		super(status);
 	}
@@ -398,7 +398,8 @@ export class Sync {
 		}
 		if (r.type === 'opaqueredirect' || (r.status >= 300 && r.status < 400) || r.status === 401)
 			throw new Trouble('signin');
-		if (r.status === 403 || r.status === 404) throw new Trouble('refused', r.status === 403);
+		if (r.status === 403 || r.status === 404)
+			throw new Trouble('refused', r.status === 403 && init.method === 'POST');
 		return r;
 	}
 
@@ -527,13 +528,22 @@ export class Sync {
 			this.#again = false;
 			try {
 				if (!this.#events) await this.#pull();
-				if (this.#full || this.#pending.length) await this.#push();
+				if (this.#full || this.#pending.length)
+					await this.#push().catch(async (e) => {
+						// is reading still possible? (throws if not)
+						if (e instanceof Trouble && e.edit && this.#role !== 'read') {
+							this.#events?.close();
+							this.#events = null;
+							await this.#pull();
+						}
+						throw e;
+					});
 				this.#fails = 0;
 				this.#trouble = null;
 			} catch (e) {
 				if (!(e instanceof Trouble)) console.error(e);
 				this.#trouble = e instanceof Trouble ? e.status : 'offline';
-				this.#lowered = e instanceof Trouble && e.lowered;
+				this.#lowered = e instanceof Trouble && e.edit && this.#role === 'read';
 				this.#again = false;
 				this.here.reset([]);
 				if (this.#trouble === 'refused') this.#orphaned();

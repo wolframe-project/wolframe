@@ -36,7 +36,7 @@ A team always has an admin, and can only be deleted when it has no documents lef
 
 - **A version** shows its source with the changes marked and its pages. A version can get a name ("Handed in"); releases of a package are in the list by themselves.
 - **"Bring this version back…"** and **"Bring this file back"** are edits like any other: what was there before stays in the history, and it can be undone.
-- **How long:** for ever, or as many days as `HISTORY_DAYS` says. Then older versions without a name are removed every night, after the backup, and text that was deleted before that is gone for good; named versions and releases stay. Pictures stay as long as their document. (The backups of the last 14 nights still have everything.)
+- **How long:** for ever, or as many days as `HISTORY_DAYS` says. Then older versions without a name are removed every night, after the backup, and text that was deleted before that is gone for good; named versions and releases stay. Pictures stay as long as their document, and so do the names of those who wrote a version. (The backups of the last 14 nights still have everything.)
 - Title and main file are always today's, and packages that aren't released are shown as they are now. What was written offline appears at the time it arrived.
 
 ## The admin's archive

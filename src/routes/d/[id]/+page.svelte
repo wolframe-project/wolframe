@@ -39,6 +39,17 @@
 		if (ws?.sync.ready) untrack(() => ws!.start());
 	});
 	$effect(() => {
+		if (!back || !ws) return;
+		// not at some later moment: it would go over what is typed until then
+		if (['offline', 'signin'].includes(ws.sync.status)) return void untrack(giveUp);
+		const late = setTimeout(giveUp, 10_000);
+		return () => clearTimeout(late);
+	});
+	function giveUp() {
+		back = null;
+		toast("Not brought back, the server can't be reached");
+	}
+	$effect(() => {
 		if (!back || !ws?.compiler || ws.sync.status !== 'saved') return;
 		const [w, what] = [ws, back];
 		untrack(() => {

@@ -223,6 +223,43 @@ describe('keeping unnamed versions only for a time', () => {
 		forgetOld(90, later);
 		expect(rows(id)).toEqual(before);
 	});
+	test('who wrote a version is still known, also after merging twice', () => {
+		const { id, edit } = doc();
+		edit('ann', 1, type('a'));
+		const named = edit('bob', 2, type('.'));
+		setName('ann', id, named, 'Handed in');
+		edit('cleo', 30, type('c'));
+		edit('bob', 31, type('d'));
+		edit('dora', 2 * 24 * 60, type('e'));
+		const people = (n: number) =>
+			versions(id)
+				.find((v) => v.seq === n)!
+				.people.map((p) => p.user)
+				.sort();
+		forgetOld(90, new Date(T0 + 91 * DAY));
+		expect(people(named)).toEqual(['ann', 'bob']);
+		expect(people(5)).toEqual(['bob', 'cleo']);
+		forgetOld(90, later);
+		expect(people(named)).toEqual(['ann', 'bob']);
+		expect(people(6)).toEqual(['bob', 'cleo', 'dora']);
+	});
+	test('the kept state for loading holds nothing of it either', () => {
+		const { id, edit } = doc();
+		edit('ann', 1, type('SECRET3 '));
+		forget(id);
+		const old = Y.encodeStateAsUpdate(stateAt(id, 2));
+		db.run('INSERT OR REPLACE INTO snapshots (doc, seq, at, data) VALUES (?, 2, ?, ?)', [
+			id,
+			new Date(T0).toISOString(),
+			old
+		]);
+		edit('ann', 2, (d) => text(d).text!.delete(0, 8));
+		forgetOld(90, later);
+		const s = db
+			.query<{ data: Uint8Array }, [string]>('SELECT data FROM snapshots WHERE doc = ?')
+			.get(id);
+		expect(Buffer.from(s?.data ?? []).includes('SECRET3')).toBe(false);
+	});
 	test('whoever comes back with an old copy and edits of their own fits in', () => {
 		const { id, edit } = doc();
 		const old = stateAt(id, 1);

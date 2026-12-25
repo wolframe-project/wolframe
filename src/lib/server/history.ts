@@ -31,7 +31,9 @@ export type Version = {
 	back: { seq: number; at: string } | null;
 };
 type Mark = { seq: number; kind: 'name' | 'back'; text: string };
-type Edit = { seq: number; user: string; at: string; data: Uint8Array };
+type Edit = { seq: number; user: string; at: string; data: Uint8Array; people: string | null };
+const writers = (e: Pick<Edit, 'user' | 'people'>): string[] =>
+	e.people ? JSON.parse(e.people) : [e.user];
 
 /** The files, to compare: what they hold is only looked at where something was touched. */
 type Seen = Map<string, { path: string; text?: string; blob?: string }>;
@@ -62,7 +64,9 @@ function compare(
 /** The newest first. One in which nothing remained different is left out, if it has no name. */
 export function versions(id: string): Version[] {
 	const edits = db
-		.query<Edit, [string]>('SELECT seq, user, at, data FROM updates WHERE doc = ? ORDER BY seq')
+		.query<Edit, [string]>(
+			'SELECT seq, user, at, data, people FROM updates WHERE doc = ? ORDER BY seq'
+		)
 		.all(id);
 	const marks = db.query<Mark, [string]>('SELECT seq, kind, text FROM marks WHERE doc = ?').all(id);
 	const releases = db
@@ -73,9 +77,9 @@ export function versions(id: string): Version[] {
 	const names = new Map(
 		db
 			.query<{ name: string; display: string }, [string]>(
-				'SELECT name, display FROM users WHERE name IN (SELECT user FROM updates WHERE doc = ?)'
+				'SELECT name, display FROM users WHERE name IN (SELECT value FROM json_each(?))'
 			)
-			.all(id)
+			.all(JSON.stringify([...new Set(edits.flatMap(writers))]))
 			.map((u) => [u.name, u.display])
 	);
 	// (what was there at first, or the oldest that is kept, is a version of its own)
@@ -116,7 +120,7 @@ export function versions(id: string): Version[] {
 		out.push({
 			seq,
 			at,
-			people: [...new Set(these.map((e) => e.user))].map((user) => ({
+			people: [...new Set(these.flatMap(writers))].map((user) => ({
 				user,
 				display: names.get(user) ?? user
 			})),
@@ -216,8 +220,8 @@ function mergeOld(id: string, limit: string) {
 	const stay = new Set([old.at(-1), ...named.map((n) => n.seq)]);
 	if (old.every((seq) => stay.has(seq))) return;
 
-	const data = db.query<{ data: Uint8Array }, [string, number]>(
-		'SELECT data FROM updates WHERE doc = ? AND seq = ?'
+	const edit = db.query<Pick<Edit, 'user' | 'people' | 'data'>, [string, number]>(
+		'SELECT user, people, data FROM updates WHERE doc = ? AND seq = ?'
 	);
 	const content = (d: Y.Doc) =>
 		JSON.stringify([
@@ -226,26 +230,38 @@ function mergeOld(id: string, limit: string) {
 		]);
 	const was = new Y.Doc();
 	const now = new Y.Doc();
-	const merged: { seq: number; data: Uint8Array }[] = [];
+	const merged: { seq: number; data: Uint8Array; people: string }[] = [];
 	let from = 0;
 	for (let i = 0; i < old.length; i++) {
 		if (!stay.has(old[i])) continue;
 		const sv = Y.encodeStateVector(was);
+		const people = new Set<string>();
 		was.transact(() => {
-			for (const seq of old.slice(from, i + 1)) Y.applyUpdate(was, data.get(id, seq)!.data);
+			for (const seq of old.slice(from, i + 1)) {
+				const e = edit.get(id, seq)!;
+				Y.applyUpdate(was, e.data);
+				for (const p of writers(e)) people.add(p);
+			}
 		});
 		const one = Y.encodeStateAsUpdate(was, sv);
 		Y.applyUpdate(now, one);
 		if (was.store.pendingStructs || now.store.pendingStructs || content(was) !== content(now))
 			throw new Error('merged it would be another document');
-		if (i > from) merged.push({ seq: old[i], data: one });
+		if (i > from) merged.push({ seq: old[i], data: one, people: JSON.stringify([...people]) });
 		from = i + 1;
 	}
 	db.transaction(() => {
 		for (const m of merged)
-			db.run('UPDATE updates SET data = ? WHERE doc = ? AND seq = ?', [m.data, id, m.seq]);
+			db.run('UPDATE updates SET data = ?, people = ? WHERE doc = ? AND seq = ?', [
+				m.data,
+				m.people,
+				id,
+				m.seq
+			]);
 		for (const seq of old)
 			if (!stay.has(seq)) db.run('DELETE FROM updates WHERE doc = ? AND seq = ?', [id, seq]);
+		// (only there to load faster; it may be older than a deletion)
+		db.run('DELETE FROM snapshots WHERE doc = ?', [id]);
 		db.run(
 			`DELETE FROM marks WHERE doc = $id AND kind = 'back'
 			 AND seq NOT IN (SELECT seq FROM updates WHERE doc = $id)`,

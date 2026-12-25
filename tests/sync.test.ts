@@ -398,11 +398,22 @@ describe('trouble', () => {
 			await until(() => s.status === 'refused');
 			expect(text(s).toString()).toBe('mine start');
 			expect(s.unsent).toBe(true);
-			// only 403 says that reading is still possible
-			expect(s.lowered).toBe(status === 403);
+			// (reading isn't possible either)
+			expect(s.lowered).toBe(false);
 			await s.close();
 			expect(await copies('ana')).toContainEqual({ id, dirty: true });
 		});
+	test('lowered to reader with unsent edits: told apart from having no access', async () => {
+		const server = new Fake();
+		const s = await open(server, fresh());
+		await saved(s);
+		server.role = 'read';
+		server.own = false;
+		text(s).insert(0, 'mine ');
+		await until(() => s.status === 'refused');
+		expect(s.lowered).toBe(true);
+		expect([s.role, s.unsent]).toEqual(['read', true]);
+	});
 	test('gone from the server (restored from a backup): the owner keeps the copy, as unsent', async () => {
 		const server = new Fake();
 		const id = fresh();

@@ -22,6 +22,7 @@ mkdirSync(DATA_DIR, { recursive: true });
 export const db = new Database(join(DATA_DIR, 'wolframe.db'), { create: true });
 db.run('PRAGMA journal_mode = WAL');
 db.run('PRAGMA synchronous = FULL'); // an answered edit survives a power cut
+db.run('PRAGMA secure_delete = ON'); // what is deleted doesn't stay in the file as an empty place
 
 db.run(`CREATE TABLE IF NOT EXISTS documents (
 	id TEXT PRIMARY KEY, owner TEXT NOT NULL, title TEXT NOT NULL,
@@ -36,6 +37,9 @@ db.run(`CREATE TABLE IF NOT EXISTS updates (
 	doc TEXT NOT NULL, seq INTEGER NOT NULL, user TEXT NOT NULL, at TEXT NOT NULL, data BLOB NOT NULL,
 	PRIMARY KEY (doc, seq)
 )`);
+// of merged edits (`forgetOld`): everybody who wrote them, as JSON
+if (!db.query("SELECT 1 FROM pragma_table_info('updates') WHERE name = 'people'").get())
+	db.run('ALTER TABLE updates ADD COLUMN people TEXT');
 // said about edits: `name` = the version that ends there is called `text`, `back` = the next edit goes
 // back to edit number `text` (`history.ts`)
 db.run(`CREATE TABLE IF NOT EXISTS marks (

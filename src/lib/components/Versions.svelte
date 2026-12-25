@@ -19,7 +19,16 @@
 	import RenameField from './app/RenameField.svelte';
 	import * as Menu from './ui/dropdown-menu/index.ts';
 
-	let { past, bringBack }: { past: Past; bringBack: (v: Version) => void } = $props();
+	let {
+		past,
+		bringBack,
+		picked
+	}: {
+		past: Past;
+		bringBack: (v: Version) => void;
+		/** A file was chosen. */
+		picked?: () => void;
+	} = $props();
 
 	let named = $state(false);
 	let naming = $state<number | null>(null);
@@ -61,7 +70,10 @@
 	<button
 		aria-current={f.id === past.open}
 		class="flex h-7 w-full items-center gap-2 rounded-[7px] px-2 text-left aria-[current=true]:bg-background aria-[current=true]:font-medium aria-[current=true]:ring-1 aria-[current=true]:ring-line2"
-		onclick={() => (past.open = f.id)}
+		onclick={() => {
+			past.open = f.id;
+			picked?.();
+		}}
 	>
 		<Icon class="size-3.5 shrink-0 text-muted-foreground" />
 		<span class="min-w-0 flex-1 truncate">{f.path}</span>
@@ -88,7 +100,7 @@
 		{#each days as { day, versions } (day)}
 			<h3 class="mx-2 mt-3.5 mb-1 text-xs font-semibold text-muted-foreground">{day}</h3>
 			{#each versions as v (v.seq)}
-				{const on = $derived(v.seq === past.seq)}
+				{const on = $derived(v.seq === past.wanted)}
 				<div data-version={v.seq} class={['group relative rounded-[9px]', on && 'bg-muted']}>
 					{#if naming === v.seq}
 						<div class="p-2">
@@ -152,7 +164,7 @@
 							{/if}
 							<Menu.Item onSelect={() => bringBack(v)}><Undo2 />Bring this version back…</Menu.Item>
 						</MoreMenu>
-						{#if on && past.files.length}
+						{#if v.seq === past.seq && on && past.files.length}
 							<div class="px-1.5 pb-1.5">
 								{#each changed as f (f.id)}{@render row(f)}{/each}
 								{#if same.length}

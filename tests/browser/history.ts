@@ -39,7 +39,8 @@ const looked = async (page: Page) => {
 	await page.waitForSelector('[data-past] .cm-content');
 	await page.evaluate(async () => {
 		const past = (document.querySelector('[data-past]') as any).past;
-		while (!past.compiler || !past.files.length) await new Promise((r) => setTimeout(r, 20));
+		while (!past.compiler || past.seq !== past.wanted || !past.files.length)
+			await new Promise((r) => setTimeout(r, 20));
 		await past.compiler.idle();
 	});
 };
@@ -182,6 +183,11 @@ await run([
 			await shot(page, 'history-narrow');
 			await versions(page).last().getByRole('button').first().click();
 			await looked(page);
+			await button(page, /^refs.bib/).click();
+			await versions(page).first().waitFor({ state: 'detached' });
+			await button(page, 'Show versions').click();
+			await page.keyboard.press('Escape');
+			await versions(page).first().waitFor({ state: 'detached' });
 			await page.getByRole('link', { name: 'Close' }).click();
 			await settled(page);
 		}
@@ -215,6 +221,22 @@ await run([
 			await page.getByText('No version has a name yet').waitFor();
 			await button(page, 'Named only').click();
 			equal(await versions(page).count(), 3);
+
+			// without its name the one that is looked at belongs to the next one
+			const after = await edit(app, id, 'markus', 59, (d) => swap(d, 'extra.typ', 'More', 'Less'));
+			const name = (seq: number, init: RequestInit) =>
+				app.as(`/api/doc/${id}/history/${seq}/name`, init);
+			await name(after - 1, json('PUT', { name: 'Between' }));
+			await page.reload();
+			await looked(page);
+			const between = page.locator(`[data-version="${after - 1}"]`);
+			await between.getByRole('button').first().click();
+			await looked(page);
+			await between.hover();
+			await button(page, 'More for Between').click();
+			await item(page, 'Remove the name').click();
+			await between.waitFor({ state: 'detached' });
+			await page.locator(`[data-version="${after}"] > [aria-current=true]`).waitFor();
 		}
 	],
 	[
@@ -279,6 +301,50 @@ await run([
 			await looked(page);
 			await page.getByText(/^Brought back from/).waitFor();
 			await shot(page, 'history-brought');
+		}
+	],
+	[
+		'a version that loads slowly or not at all; going back without a connection',
+		async (page, app) => {
+			const { id, middle } = await made(app, page, 'Slow');
+			await page.goto(`${app.url}/d/${id}/history`);
+			await looked(page);
+			await button(page, /^extra.typ/).click();
+			// the file isn't in the version that is on its way (the one between is here already)
+			let go = () => {};
+			await page.route(`**/history/1`, async (r) => {
+				await new Promise<void>((ok) => (go = ok));
+				await r.fulfill({ status: 502, body: '' });
+			});
+			await page.locator(`[data-version="1"]`).getByRole('button').first().click();
+			await page.getByRole('status').getByText('new, by markus').waitFor();
+			await button(page, 'Bring this file back').click();
+			await page.getByText('extra.typ is the same now').waitFor();
+			deepEqual(await all(app, id), NOW);
+			go();
+			await page.getByText('This version can’t be loaded').waitFor();
+			await page.getByText('new, by markus').waitFor();
+			equal(await page.locator('[data-version] > [aria-current=true]').count(), 1);
+			await page.unroute(`**/history/1`);
+			await page.locator(`[data-version="${middle}"]`).getByRole('button').first().click();
+			await looked(page);
+			await button(page, /^notes.typ/).click();
+
+			app.blocked.set(`${id}/state`, 502);
+			app.blocked.set(`${id}/events`, 502);
+			await button(page, 'Bring this file back').click();
+			await page.waitForURL(`**/d/${id}`);
+			await page.getByText("Not brought back, the server can't be reached").waitFor();
+			await page.locator('.cm-content').click();
+			await page.keyboard.type('typed meanwhile ');
+			app.blocked.delete(`${id}/state`);
+			app.blocked.delete(`${id}/events`);
+			await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+			await settled(page);
+			await page.waitForTimeout(200);
+			const now = await all(app, id);
+			ok(now['main.typ'].includes('typed meanwhile'));
+			equal(now['notes.typ'], undefined);
 		}
 	],
 	[

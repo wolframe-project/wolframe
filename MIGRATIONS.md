@@ -7,6 +7,7 @@ Newest first. Each entry says what changed, whether existing data keeps working,
 **No action needed.** The database is extended at the first start. An older version of Wolframe still runs with it. The history also covers what was written before. `GET /api/doc/<id>/events` gives readers only the edits of the last minute.
 
 - New table `marks`: names of versions, and which edits went back to an earlier one.
+- New column `updates.people`: who wrote the edits that were merged into one, only used with `HISTORY_DAYS`.
 - New environment variable `HISTORY_DAYS`: versions without a name are removed for good after this many days. Without it all of them are kept, as before.
 - New environment variable `ADMIN_GROUP`: whoever is in this group can list all documents and download them. Without it nobody can. The proxy has to set `Remote-Groups` itself with every request, or anybody could claim to be in it.
 
