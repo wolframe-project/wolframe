@@ -8,6 +8,7 @@ A self-hosted editor for [Typst](https://typst.app): text on the left, the finis
 - Several files per document, pictures, your own fonts, packages from Typst Universe
 - Own packages: write a layout once, `#import "@your-name/package:1.0.0"` in every document, start new ones from its template
 - Completion, errors with their place, jumps between text and pages; the documentation of Typst and of your own functions ([tidy](https://typst.app/universe/package/tidy)) where the pointer is
+- A window for tables, where every cell is in its place; fixes for errors at a click; colours that can be seen and picked; tidying the source
 - Tabs, quick open, several cursors; pictures and tables straight from the clipboard
 - For long documents: an outline with word counts, find and replace in all files, sources by author, title or DOI, spell check for German and English, new names for labels, functions and files everywhere at once
 - Keeps working offline or after the login has ended, and sends the rest later
@@ -34,12 +35,28 @@ Ctrl is Cmd on a Mac.
 | Ctrl+Shift+F                  | Find and replace in all files                                                 |
 | F2                            | Another name for a label, function, variable or source, in all files          |
 | `@`                           | Cite: what the document has, and "Find a source…"                             |
-| Right click on a marked word  | How it could be spelt; add it to the document's words                         |
+| Shift+Alt+F                   | Tidy what is selected, otherwise the file                                     |
+| Ctrl+.                        | How the error at the cursor can be fixed                                      |
+| Right click                   | On a marked word, an error or a table: what can be done there                 |
 | Enter in a list or `///`      | Goes on with it; on an empty item it ends the list                            |
 
 - **Pasting:** a picture goes into the folder `images` or `img` if there is one, otherwise beside the file, and asks for its name. A table from a web page or a spreadsheet becomes `#table(…)`, an address over selected text a link. With Shift it is pasted as plain text. A picture can also be dropped where it should go.
 - **Documentation of your own functions:** write it in `///` lines above the function and its parameters, as [tidy](https://typst.app/universe/package/tidy) wants it. Typing `///` above a function offers to write them all.
+- **Errors** say what is wrong when the pointer is on them, and where Wolframe knows a way out, "Fix" is beside them. Nothing is fixed without a click.
+- **Colours** in the code have a small square before them. A click on it opens a field to pick another one.
+- **Tidying** breaks code at 80 characters and leaves the lines of paragraphs as they are ([typstyle](https://typstyle-rs.github.io/typstyle/)); after `// @typstyle off` it leaves the next piece alone. It never happens by itself.
+- **The browser's own menu** comes at a right click everywhere else, and with Shift everywhere.
 - **"Follow the cursor"** at the end of the zoom bar keeps the place you write at in view.
+
+## Tables
+
+A table is normal text. A right click in one and "Edit table…" opens a window over the source that shows every cell in its place; "Insert a table…" in quick open makes a new one.
+
+- **What is written in a cell** is in the document at once, as Typst source: `*bold*`, `$x^2$`. A cell that isn't complete, such as one with an open bracket, waits until it is, and says so.
+- **Keys:** Tab goes to the next cell, and from the last one into a new row; Enter goes down, Shift+Enter is a new line, Escape closes the window; Shift+arrows or dragging select several cells.
+- **Rows and columns** have a handle at the edge: a click on it offers insert, remove and width, dragging it moves them. Cells can be merged and split, the first row can be the header, and what is selected goes left, to the middle or right.
+- **Pasting** cells from a spreadsheet, a web page or another Typst table fills from the chosen cell on, and the table grows if it has to.
+- **Everything else in the table** (lines, colours, comments) stays as it is. What can't be done without breaking it is switched off and says why. Tables whose cells are made by code can only be changed in the text.
 
 ## Long documents
 
@@ -197,6 +214,7 @@ bun run check && bun run lint && bun run test
 bun tests/browser/core.ts            # the compiler in Firefox and Chromium
 bun tests/browser/editor.ts          # the editor, in the built app
 bun tests/browser/tabs.ts            # tabs, quick open, the preview that follows the cursor
+bun tests/browser/tools.ts           # tidying, fixes, colours, the table window
 bun tests/browser/app.ts             # documents, files, top bar
 bun tests/browser/history.ts         # earlier versions, going back, the admin's archive
 bun tests/browser/together.ts        # several people at once: sharing, teams, cursors

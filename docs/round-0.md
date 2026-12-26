@@ -95,3 +95,16 @@ The same measurement, both rounds in turn on the same evening, three runs in Fir
 | Round 7 | 77, 71, 77 | 73, 72   |
 
 So the 77 instead of 73 is the computer that evening, not the code. Without outline and spelling (`plain`) it is the same: 77 and 72.
+
+## After round 8 (2026-12-26)
+
+The same measurement, both rounds in turn on the same evening, two runs each. Median of each run, in ms:
+
+|         | Firefox | Chromium |
+| ------- | ------- | -------- |
+| Round 7 | 76, 76  | 72, 72   |
+| Round 8 | 76, 76  | 72, 72   |
+
+- **Size of the compiler** (WASM): 28.7 MB instead of 28.2 MB, for the formatter, fixes, colours and tables.
+- **A table with 1,000 cells** opens in the window in about 0.1 s, and a letter written in a cell is on the screen after 16 ms (median) in both browsers.
+- **Tidying changes no page:** compared as SVG for the thesis (60 pages) and ten templates from Typst Universe with the source of their packages (38 pages). The slides were tidy already.
