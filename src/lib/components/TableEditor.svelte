@@ -76,17 +76,21 @@
 		if (!at) return;
 		big = at.scrollHeight > at.clientHeight + 1;
 		const s = writer.style;
+		const own = grid!.getBoundingClientRect();
 		if (!big) {
-			area.style.height = '100%';
-			s.left = `${at.offsetLeft}px`;
-			s.top = `${at.offsetTop}px`;
-			s.width = `${at.offsetWidth}px`;
-			s.height = `${at.offsetHeight}px`;
+			// (exactly as wide, or its lines would break elsewhere)
+			const box = at.getBoundingClientRect();
+			s.left = `${box.left - own.left}px`;
+			s.top = `${box.top - own.top}px`;
+			s.width = `${box.width}px`;
+			s.height = 'auto';
+			area.style.height = '0';
+			area.style.height = `${Math.max(box.height, area.scrollHeight)}px`;
+			area.scrollTop = 0;
 			return;
 		}
 		// (the part of the pane that can be seen, in the grid's own places)
 		const see = pane.getBoundingClientRect();
-		const own = grid!.getBoundingClientRect();
 		const [left, top] = [see.left - own.left, see.top - own.top];
 		const w = Math.min(500, see.width - 32);
 		s.width = `${w}px`;
@@ -823,7 +827,7 @@
 		display: block;
 		width: 100%;
 		height: 100%;
-		padding: 6px 10px;
+		padding: 6px 9.5px 6px 10px;
 		overflow: hidden;
 		resize: none;
 		background: none;

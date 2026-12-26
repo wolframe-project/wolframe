@@ -148,6 +148,8 @@
 		void ws?.open;
 		untrack(() => (drawer = false));
 	});
+	/** … and a table over everything. */
+	const covered = $derived(narrow && !!ws?.table);
 	const MIN = 280;
 	const finding = $derived(!!ws?.finding);
 	const files = $derived((prefs.files || finding) && !narrow);
@@ -236,15 +238,15 @@
 					<Problems {ws} />
 				</main>
 				{#if prefs.preview}
-					<Grip
-						label="Width of the preview"
-						side="right"
-						value={right}
-						min={MIN}
-						max={width - left - MIN}
-						change={(px) => remember({ previewWidth: px / width })}
-					/>
-					<div class="shrink-0" style="width: {right}px">
+					{#if !covered}<Grip
+							label="Width of the preview"
+							side="right"
+							value={right}
+							min={MIN}
+							max={width - left - MIN}
+							change={(px) => remember({ previewWidth: px / width })}
+						/>{/if}
+					<div class={['shrink-0', covered && 'hidden']} style="width: {right}px">
 						<Preview {ws} dark={prefs.darkPages && mode.current === 'dark'} />
 					</div>
 				{/if}
