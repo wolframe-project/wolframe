@@ -119,6 +119,24 @@ impl WasmCore {
     pub fn suggest(&self, word: &str) -> Vec<String> {
         self.0.suggest(word)
     }
+    pub fn format(&self, path: &str, from: usize, to: usize) -> JsValue {
+        js(&self.0.format(path, from, to))
+    }
+    pub fn colours(&self, path: &str, from: usize, to: usize) -> JsValue {
+        js(&self.0.colours(path, from, to))
+    }
+    pub fn table(&self, path: &str, pos: usize) -> JsValue {
+        js(&self.0.table(path, pos))
+    }
+    #[wasm_bindgen(js_name = tableEdit)]
+    pub fn table_edit(&self, path: &str, pos: usize, op: JsValue) -> Result<JsValue, JsValue> {
+        let op = serde_wasm_bindgen::from_value(op).map_err(|e| err(e.to_string()))?;
+        Ok(js(&self.0.table_edit(path, pos, &op)))
+    }
+    #[wasm_bindgen(js_name = copiedCells)]
+    pub fn copied_cells(&self, text: &str) -> JsValue {
+        js(&crate::copied_cells(text))
+    }
     pub fn definition(&self, path: &str, pos: usize) -> JsValue {
         js(&self.0.definition(path, pos))
     }

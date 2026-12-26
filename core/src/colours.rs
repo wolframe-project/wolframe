@@ -114,7 +114,7 @@ impl Core {
     }
 
     /// The names this file gives a meaning, anywhere in it.
-    fn bound_in(&self, root: &LinkedNode) -> HashSet<String> {
+    pub(crate) fn bound_in(&self, root: &LinkedNode) -> HashSet<String> {
         let mut out = HashSet::new();
         walk(root, &mut |n| match n.kind() {
             SyntaxKind::LetBinding => {

@@ -2,7 +2,7 @@
 // after the other, in the order they came.
 import init, { Core } from '../../../core/pkg/wolframe_core.js';
 import { FONTS } from '../fonts.ts';
-import type { Compiled } from './types.ts';
+import type { Compiled, TableOp } from './types.ts';
 
 let importer = ''; // the id of the document, which decides what it may import
 let missing = 0; // when a package last couldn't be fetched
@@ -90,6 +90,11 @@ const ops = {
 	setWords: (words: string[]) => core.setWords(words),
 	misspelt: (path: string, from: number, to: number) => core.misspelt(path, from, to),
 	suggest: (word: string) => core.suggest(word),
+	format: (path: string, from: number, to: number) => core.format(path, from, to),
+	colours: (path: string, from: number, to: number) => core.colours(path, from, to),
+	table: (path: string, pos: number) => core.table(path, pos),
+	tableEdit: (path: string, pos: number, op: TableOp) => core.tableEdit(path, pos, op),
+	copiedCells: (text: string) => core.copiedCells(text),
 	definition: (path: string, pos: number) => core.definition(path, pos),
 	highlight: (path: string, from: number, to: number) => core.highlight(path, from, to),
 	fromClick: (page: number, x: number, y: number) => core.jumpFromClick(page, x, y),

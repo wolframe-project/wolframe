@@ -7,12 +7,16 @@ import { files, words, type FileEntry } from '../project.ts';
 import { shortDay } from '../when.ts';
 import type {
 	Change,
+	Colour,
 	Compiled,
 	Completion,
 	Diagnostic,
+	Edited,
+	Formatted,
 	Highlight,
 	Hover,
 	Jump,
+	Looked,
 	Mode,
 	Named,
 	Outline,
@@ -20,6 +24,7 @@ import type {
 	Place,
 	Renamed,
 	Signature,
+	TableOp,
 	Target
 } from './types.ts';
 import type { Ops, Reply } from './worker.ts';
@@ -355,6 +360,7 @@ export class Compiler {
 				path,
 				from,
 				to: path ? from + spec.length + 2 : 0,
+				fixes: [],
 				...(doc && { restore: doc })
 			};
 		});
@@ -481,6 +487,17 @@ export class Compiler {
 	rename = (path: string, pos: number, to: string) => this.#ask<Renamed>('rename', path, pos, to);
 	/** What to change in the text when files get other paths; to be asked before they do. */
 	moved = (moves: [from: string, to: string][]) => this.#ask<Change[]>('moved', moves);
+	/** Tidied: the whole file, or with a selection the smallest whole piece around it. */
+	format = (path: string, from: number, to: number) =>
+		this.#ask<Formatted>('format', path, from, to);
+	colours = (path: string, from: number, to: number) =>
+		this.#ask<Colour[]>('colours', path, from, to);
+	/** The innermost table around a place. */
+	table = (path: string, pos: number) => this.#ask<Looked>('table', path, pos);
+	tableEdit = (path: string, pos: number, op: TableOp) =>
+		this.#ask<Edited>('tableEdit', path, pos, op);
+	/** The cells in copied Typst. */
+	copiedCells = (text: string) => this.#ask<string[][]>('copiedCells', text);
 	definition = (path: string, pos: number) => this.#ask<Target>('definition', path, pos);
 	highlight = (path: string, from: number, to: number) =>
 		this.#ask<Highlight[]>('highlight', path, from, to);

@@ -8,9 +8,13 @@ export type Diagnostic = {
 	path: string | null;
 	from: number;
 	to: number;
+	/** What would solve it, one of them; only for the first ones. */
+	fixes: Fix[];
 	/** The document to bring back from the trash (added by the client). */
 	restore?: string;
 };
+/** `label` says what it does, with code between ` and `. All changes are in the file of the problem. */
+export type Fix = { label: string; changes: Change[] };
 export type Compiled = {
 	ok: boolean;
 	pages: PageInfo[];
@@ -99,3 +103,49 @@ export type Highlight = { from: number; to: number; class: string };
 /** On a page (from 0), in pt from its top left. */
 export type Place = { page: number; x: number; y: number };
 export type Jump = { file: { path: string; pos: number } } | { url: string } | { place: Place };
+/** "same": it is tidy already. */
+export type Formatted = { change: Change } | 'same' | { error: Diagnostic };
+/** A colour written in the code: "#rrggbb" or "#rrggbbaa". */
+export type Colour = { from: number; to: number; hex: string };
+
+/** Why something can't be done with a table (core/src/table.rs). */
+export type No = 'code' | 'error' | 'placed' | 'merged' | 'header' | 'last' | 'other';
+export type Cell = {
+	x: number;
+	y: number;
+	colspan: number;
+	rowspan: number;
+	/** As it is written, without the brackets. */
+	text: string;
+	code: boolean;
+	/** Where the text is; null: the last row ends before it. */
+	at: [from: number, to: number] | null;
+};
+export type Table = {
+	from: number;
+	to: number;
+	columns: { width: string | null; align: 'left' | 'center' | 'right' | null }[];
+	rows: number;
+	/** So many rows from the top. */
+	header: number;
+	cells: Cell[];
+	/** Why rows and columns, only the columns, or the alignment can't be changed. */
+	shape: No | null;
+	widths: No | null;
+	aligns: No | null;
+};
+export type Looked = { table: Table } | { no: No };
+export type TableOp =
+	| { do: 'write'; cells: [x: number, y: number, text: string][] }
+	| { do: 'addRow' | 'addColumn'; at: number; after: boolean }
+	| { do: 'removeRow' | 'removeColumn'; at: number }
+	| { do: 'moveRow' | 'moveColumn'; at: number; to: number }
+	| { do: 'merge'; x: number; y: number; w: number; h: number }
+	| { do: 'split'; x: number; y: number }
+	| { do: 'header'; on: boolean }
+	| { do: 'align'; columns: number[]; to: string }
+	| { do: 'width'; column: number; to: string }
+	| { do: 'paste'; x: number; y: number; rows: string[][] };
+/** `half`: the text of a cell isn't complete; `open` is the sign that is still open. */
+export type Edited =
+	{ change: Change } | { half: { open: string | null; message: string } } | { no: No };

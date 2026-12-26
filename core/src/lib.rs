@@ -12,6 +12,7 @@ mod names;
 mod packages;
 mod prose;
 mod spell;
+mod table;
 mod tidy;
 #[cfg(target_arch = "wasm32")]
 mod wasm;
@@ -40,6 +41,7 @@ pub use prose::{HeadingAt, Outline};
 pub use names::{Change, Named, Renamed};
 use packages::Packages;
 pub use packages::Fetch;
+pub use table::{Cell, Column, Edited, Looked, No, Table, TableOp, copied_cells};
 pub use tidy::Formatted;
 
 /// See `set_cache_age`.
