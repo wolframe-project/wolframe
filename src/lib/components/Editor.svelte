@@ -2,6 +2,7 @@
 	import { EditorView } from '@codemirror/view';
 	import { untrack } from 'svelte';
 	import { stateFor } from '#lib/editor/index.ts';
+	import { pasting } from '#lib/editor/paste.ts';
 	import { showProblems, typst } from '#lib/editor/typst.ts';
 	import type { Workspace } from '#lib/workspace.svelte.ts';
 
@@ -40,7 +41,17 @@
 			stateFor(text, ws.undoOf(text, id), ws.sync.here, {
 				readOnly,
 				reveal: (pos) => void ws.reveal(pos),
-				extra: path.endsWith('.typ') ? typst(compiler, path, (...a) => ws.goto(...a)) : []
+				extra: path.endsWith('.typ')
+					? [
+							typst(compiler, path, (...a) => ws.goto(...a)),
+							pasting(
+								ws,
+								compiler,
+								() => path.slice(1),
+								() => (ws.undoOf(text, id).lastChange = Date.now())
+							)
+						]
+					: []
 			})
 		);
 		const old = left.get(id);

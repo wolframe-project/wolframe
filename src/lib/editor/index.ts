@@ -8,7 +8,8 @@ import {
 	EditorView,
 	highlightActiveLine,
 	keymap,
-	lineNumbers
+	lineNumbers,
+	rectangularSelection
 } from '@codemirror/view';
 import { yCollab, yUndoManagerKeymap } from 'y-codemirror.next';
 import type * as Y from 'yjs';
@@ -35,6 +36,10 @@ export const stateFor = (
 			EditorState.readOnly.of(readOnly),
 			lineNumbers(),
 			drawSelection(),
+			// (Ctrl/Cmd+click goes to the definition)
+			EditorState.allowMultipleSelections.of(true),
+			EditorView.clickAddsSelectionRange.of((e) => e.altKey),
+			rectangularSelection(),
 			find,
 			highlightActiveLine(),
 			bracketMatching(),

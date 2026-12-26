@@ -9,11 +9,14 @@ import type {
 	Compiled,
 	Completion,
 	Diagnostic,
+	HeadingAt,
 	Highlight,
 	Hover,
 	Jump,
+	Mode,
 	PageInfo,
 	Place,
+	Signature,
 	Target
 } from './types.ts';
 import type { Ops, Reply } from './worker.ts';
@@ -391,6 +394,9 @@ export class Compiler {
 	complete = (path: string, pos: number, explicit: boolean) =>
 		this.#ask<[from: number, Completion[]]>('complete', path, pos, explicit);
 	hover = (path: string, pos: number) => this.#ask<Hover>('hover', path, pos);
+	signature = (path: string, pos: number) => this.#ask<Signature>('signature', path, pos);
+	mode = (path: string, pos: number) => this.#ask<Mode>('mode', path, pos);
+	outline = () => this.#ask<HeadingAt[]>('outline');
 	definition = (path: string, pos: number) => this.#ask<Target>('definition', path, pos);
 	highlight = (path: string, from: number, to: number) =>
 		this.#ask<Highlight[]>('highlight', path, from, to);

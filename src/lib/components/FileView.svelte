@@ -2,7 +2,7 @@
 	// A file that isn't text: a picture or a PDF is shown, and can be put into the text.
 	import Download from '@lucide/svelte/icons/download';
 	import { download } from '#lib/api.ts';
-	import { nameOf, parentOf } from '#lib/tree.ts';
+	import { nameOf, quoted } from '#lib/tree.ts';
 	import type { Workspace } from '#lib/workspace.svelte.ts';
 	import Bytes, { typeOf } from './app/Bytes.svelte';
 	import { Button } from './ui/button/index.ts';
@@ -13,13 +13,6 @@
 	const type = $derived(typeOf(path));
 	const size = (n: number) =>
 		n < 1000 ? `${n} bytes` : n < 1e6 ? `${Math.round(n / 1000)} KB` : `${(n / 1e6).toFixed(1)} MB`;
-	/** As seen from the file it is put into. */
-	function insert(path: string, from: string) {
-		const folder = parentOf(from);
-		const inside = !folder || path.startsWith(`${folder}/`);
-		const to = inside ? path.slice(folder ? folder.length + 1 : 0) : `/${path}`;
-		return `#image("${to.replace(/["\\]/g, '\\$&')}")`;
-	}
 </script>
 
 <div class="absolute inset-0 z-1 flex flex-col bg-background text-[13px]">
@@ -44,7 +37,7 @@
 				onclick={() => {
 					// this view is gone when the text file is open again
 					const p = path;
-					void ws.insert((from) => insert(p, from));
+					void ws.insert((from) => `#image(${quoted(p, from)})`);
 				}}
 			>
 				Insert at the cursor

@@ -1,6 +1,7 @@
 // What the compiler knows, in the editor: colours, completion, hints, problems, definitions.
 import {
 	autocompletion,
+	snippet,
 	snippetCompletion,
 	type Completion,
 	type CompletionContext,
@@ -9,6 +10,7 @@ import {
 import { foldService } from '@codemirror/language';
 import {
 	EditorState,
+	Prec,
 	StateEffect,
 	StateField,
 	type Extension,
@@ -18,6 +20,7 @@ import {
 	Decoration,
 	EditorView,
 	hoverTooltip,
+	keymap,
 	ViewPlugin,
 	type DecorationSet,
 	type ViewUpdate
@@ -25,6 +28,9 @@ import {
 import type { Compiler } from '../core/client.svelte.ts';
 import type { Diagnostic } from '../core/types.ts';
 import type { OwnPackage } from '../server/own.ts';
+import { docs } from './docs.ts';
+import { hints } from './hints.ts';
+import { goOn, wrap } from './write.ts';
 
 /** Marks set from outside, which move along with the text until the next ones come. */
 function marks() {
@@ -147,9 +153,12 @@ const complete =
 		const [from, all] = r;
 		return {
 			from,
-			validFor: /^[\p{L}\p{N}_-]*$/u,
+			validFor: all.some((c) => c.over) ? undefined : /^[\p{L}\p{N}_-]*$/u,
 			options: all.map((c): Completion => {
 				const option = { label: c.label, detail: c.detail ?? undefined, type: TYPES[c.kind] };
+				const { over, apply } = c;
+				if (over && apply !== null)
+					return { ...option, apply: (view, me) => snippet(apply)(view, me, ...over) };
 				if (c.apply === null) return option;
 				return c.apply.includes('${')
 					? snippetCompletion(c.apply, option)
@@ -181,6 +190,46 @@ const folding = foldService.of((state, from, end) => {
 	return last > line.number ? { from: end, to: state.doc.line(last).to } : null;
 });
 
+/** Whether the marker of a list stands there. A line that was just written has no colours yet: it is
+ *  one if the line above is. */
+function isMarker(state: EditorState, at: number): boolean {
+	let is = false;
+	let known = false;
+	state.field(colours.field).between(at, at + 1, (from, _to, d) => {
+		if (from !== at) return;
+		known = true;
+		if (d.spec.class === 'typ-marker') is = true;
+	});
+	if (known) return is;
+	const line = state.doc.lineAt(at);
+	if (line.number === 1) return false;
+	const above = state.doc.line(line.number - 1);
+	const item = /^\s*(?=([-+/]|\d+\.)\s)/.exec(above.text);
+	return !!item && isMarker(state, above.from + item[0].length);
+}
+const writing = (compiler: Compiler, path: string) => {
+	const mark = (sign: string) => (view: EditorView) => {
+		const was = view.state;
+		if (was.readOnly) return true;
+		void compiler.mode(path, was.selection.main.head).then((mode) => {
+			if (mode === 'markup' && view.state.doc === was.doc) view.dispatch(wrap(view.state, sign));
+		});
+		return true;
+	};
+	return keymap.of([
+		{ key: 'Mod-b', run: mark('*'), preventDefault: true },
+		{ key: 'Mod-i', run: mark('_'), preventDefault: true },
+		{
+			key: 'Enter',
+			run(view) {
+				const next = !view.state.readOnly && goOn(view.state, (at) => isMarker(view.state, at));
+				if (next) view.dispatch(next);
+				return !!next;
+			}
+		}
+	]);
+};
+
 /** For a `.typ` file; `goto` opens a place in a file, `word` is what was clicked. */
 export const typst = (
 	compiler: Compiler,
@@ -191,6 +240,9 @@ export const typst = (
 	problems.field,
 	colouring(compiler, path),
 	folding,
+	hints(compiler, path),
+	// (the list of completions takes Enter first)
+	Prec.high(writing(compiler, path)),
 	EditorState.languageData.of(() => [
 		{
 			commentTokens: { line: '//', block: { open: '/*', close: '*/' } },
@@ -205,6 +257,7 @@ export const typst = (
 			pos,
 			above: true,
 			create() {
+				if (tip.doc) return { dom: docs(tip.doc, tip.text, goto) };
 				const dom = document.createElement('div');
 				dom.className = tip.code ? 'cm-tip cm-tip-code' : 'cm-tip';
 				dom.textContent = tip.text;

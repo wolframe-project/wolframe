@@ -15,20 +15,11 @@
 	import Upload from '@lucide/svelte/icons/upload';
 	import { toast } from 'svelte-sonner';
 	import { SvelteSet } from 'svelte/reactivity';
-	import { api, attempt, count, download } from '#lib/api.ts';
-	import { choose } from '#lib/choice.svelte.ts';
-	import {
-		addBlob,
-		addText,
-		cleanPath,
-		removeFiles,
-		rename,
-		renameFolder,
-		replaceFile
-	} from '#lib/project.ts';
-	import { free, join, nameOf, parentOf, rows, type Row } from '#lib/tree.ts';
+	import { attempt, count, download } from '#lib/api.ts';
+	import { addText, cleanPath, removeFiles, rename, renameFolder } from '#lib/project.ts';
+	import { join, parentOf, rows, type Row } from '#lib/tree.ts';
+	import { upload as put } from '#lib/upload.ts';
 	import type { Workspace } from '#lib/workspace.svelte.ts';
-	import { asText } from '#lib/zip.ts';
 	import MoreMenu from './app/MoreMenu.svelte';
 	import RenameField from './app/RenameField.svelte';
 	import * as Menu from './ui/dropdown-menu/index.ts';
@@ -142,45 +133,7 @@
 		if (bytes) download(r.name, bytes as Uint8Array<ArrayBuffer>, 'application/octet-stream');
 	}
 
-	async function upload(list: File[], to: string) {
-		for (const f of list)
-			await attempt(async () => {
-				let bytes: Uint8Array<ArrayBuffer>;
-				try {
-					bytes = new Uint8Array(await f.arrayBuffer());
-				} catch {
-					throw new Error(`${f.name} can’t be read. Folders can come as a ZIP.`);
-				}
-				let path = cleanPath(join(to, f.name));
-				if (!path) throw new Error(`${f.name} has a name that can’t be used`);
-				let old = fileAt(path);
-				if (old || isFolder(path)) {
-					const other = free(path, taken);
-					const answer = await choose(
-						to ? `${f.name} is already in ${to}` : `${f.name} is already there`,
-						[
-							{ value: 'both', label: 'Keep both' },
-							...(old ? [{ value: 'replace', label: 'Replace' }] : [])
-						],
-						old
-							? `Replacing it changes every place that uses it. Keeping both adds the new one as ${nameOf(other)}.`
-							: `There is a folder of that name. The file can be added as ${nameOf(other)}.`
-					);
-					if (!answer) return;
-					if (answer === 'both') [path, old] = [other, undefined];
-				}
-				const text = asText(path, bytes);
-				if (text !== null) {
-					if (old) replaceFile(doc, old.id, { text });
-					else addText(doc, path, text);
-					return;
-				}
-				const { hash } = await api<{ hash: string }>('POST', `/api/doc/${ws.sync.id}/blob`, bytes);
-				ws.uploads.set(hash, bytes);
-				if (old) replaceFile(doc, old.id, { blob: hash });
-				else addBlob(doc, path, hash);
-			});
-	}
+	const upload = (list: File[], to: string) => put(ws, list, to, isFolder);
 
 	// ---- dragging ----
 

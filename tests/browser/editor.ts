@@ -177,6 +177,244 @@ await run([
 		}
 	],
 	[
+		'the documentation under the pointer, only as text',
+		async (page, app) => {
+			const lib = `/// A *box*, see @other. <img src=x onerror="window.bad=1">
+/// #link("javascript:window.bad=1")[evil] #link("https://a.b")[good]
+///
+/// \`\`\`example
+/// #note[Hi]
+/// \`\`\`
+/// -> content
+#let note(
+  /// What is in it.
+  /// -> content
+  body,
+  /// -> str
+  title: "Note",
+) = body
+#let other = 1`;
+			await open(
+				page,
+				app,
+				await app.doc({
+					'main.typ': '#import "lib.typ": note\n#note[x]\n#table[a]',
+					'lib.typ': lib
+				})
+			);
+			await page
+				.locator('.cm-line', { hasText: '#note' })
+				.locator('.typ-func', { hasText: 'note' })
+				.hover();
+			const doc = page.locator('.cm-tooltip-hover .cm-doc');
+			await doc.waitFor();
+			equal(await doc.locator('.cm-doc-sig').innerText(), 'note(body, title: "Note") → content');
+			const text = await doc.innerText();
+			ok(text.includes('<img src=x') && text.includes('What is in it.'), text);
+			ok(text.includes('required') && text.includes('From lib.typ'), text);
+			equal(await doc.locator('img').count(), 0);
+			equal(
+				await doc.locator('a').evaluateAll((all) => all.map((a) => a.getAttribute('href')).join()),
+				'https://a.b'
+			);
+			equal(await doc.locator('pre').innerText(), '#note[Hi]');
+			await doc.getByRole('button', { name: 'other' }).click();
+			equal(await caret(page), lib.lastIndexOf('other'));
+			ok((await source(page)) === lib);
+			equal(await page.evaluate(() => (window as any).bad), undefined);
+			// Typst's own
+			await page.evaluate(() => {
+				const ws = (document.querySelector('[data-workspace]') as any).workspace;
+				ws.goto('/main.typ', 0);
+			});
+			await page.mouse.move(5, 5);
+			await page
+				.locator('.cm-line', { hasText: '#table' })
+				.locator('.typ-func', { hasText: 'table' })
+				.hover();
+			await doc.getByText('in Typst’s documentation').waitFor();
+			ok((await doc.innerText()).includes('columns'));
+		}
+	],
+	[
+		'the parameters while a call is typed',
+		async (page, app) => {
+			await open(page, app, await app.doc({ 'main.typ': 'Text ' }));
+			await put(page, 5);
+			const hint = page.locator('.cm-hint');
+			await page.keyboard.type('#rect(');
+			await hint.waitFor();
+			equal(await hint.locator('.cm-doc-sig b').innerText(), 'body');
+			await page.keyboard.type('fill: ');
+			await hint.locator('.cm-doc-sig b', { hasText: 'fill: none' }).waitFor();
+			await page.keyboard.press('Escape');
+			await page.keyboard.press('Escape');
+			await hint.waitFor({ state: 'detached' });
+			await page.keyboard.press(`${mod}+Shift+Space`);
+			await hint.waitFor();
+			await page.keyboard.type('red)');
+			await hint.waitFor({ state: 'detached' });
+			ok((await source(page)).startsWith('Text #rect(fill: red)'), await source(page));
+		}
+	],
+	[
+		'comments of tidy: colours, types, and the whole comment at once',
+		async (page, app) => {
+			await open(
+				page,
+				app,
+				await app.doc({ 'main.typ': '/// See @f. -> int\n#let f(x) = x\n\n#let g(a, b: 1) = a' })
+			);
+			const at = (await source(page)).indexOf('#let g') - 1;
+			await page.locator('.typ-comment .typ-key', { hasText: 'int' }).waitFor();
+			await page.locator('.typ-comment .typ-ref', { hasText: '@f' }).waitFor();
+			await put(page, at);
+			await page.keyboard.type('///');
+			const item = page.locator('.cm-tooltip-autocomplete li', { hasText: 'Document this' });
+			await item.waitFor();
+			ok((await item.innerText()).includes('2 parameters'));
+			await page.waitForTimeout(100);
+			await page.keyboard.press('Enter');
+			await page.keyboard.type('Gives a.');
+			const text = await source(page);
+			ok(text.includes('/// Gives a.\n/// -> content\n#let g(\n  /// \n  /// -> any\n  a,'), text);
+			ok(text.endsWith('  b: 1,\n) = a'), text);
+			await idle(page);
+			equal(await page.locator('[aria-label="Problems"]').count(), 0);
+		}
+	],
+	[
+		'several cursors, and undoing what they wrote',
+		async (page, app) => {
+			await open(page, app, await app.doc({ 'main.typ': 'one x\none y\none z' }));
+			await put(page, 1);
+			for (let i = 0; i < 4; i++) await page.keyboard.press(`${mod}+d`);
+			await page.keyboard.type('two');
+			equal(await source(page), 'two x\ntwo y\ntwo z');
+			await page.keyboard.press(`${mod}+z`);
+			equal(await source(page), 'one x\none y\none z');
+			await put(page, 0);
+			const line = await page.locator('.cm-line').nth(2).boundingBox();
+			await page.keyboard.down('Alt');
+			await page.mouse.click(line!.x + 7, line!.y + line!.height / 2);
+			await page.keyboard.up('Alt');
+			await page.keyboard.type('-');
+			equal((await source(page)).split('-').length, 3);
+		}
+	],
+	[
+		'bold, italic and lists',
+		async (page, app) => {
+			await open(page, app, await app.doc({ 'main.typ': 'a word\n\n- one\n#let x = 1' }));
+			await put(page, 2);
+			await page.keyboard.press('Shift+End');
+			await page.keyboard.press(`${mod}+b`);
+			const is = (text: string) =>
+				page.waitForFunction((text) => {
+					const ws = (document.querySelector('[data-workspace]') as any).workspace;
+					return ws.file.text.toString().startsWith(text);
+				}, text);
+			await is('a *word*\n');
+			await page.keyboard.press(`${mod}+i`);
+			await is('a *_word_*\n');
+			await page.keyboard.press(`${mod}+i`);
+			await page.waitForTimeout(100);
+			await page.keyboard.press(`${mod}+b`);
+			await is('a word\n');
+			await page.waitForSelector('.typ-marker');
+			await put(page, 'a word\n\n- one'.length);
+			await page.keyboard.press('Enter');
+			await page.keyboard.type('two');
+			await page.keyboard.press('Enter');
+			await page.waitForTimeout(100);
+			await page.keyboard.press('Enter');
+			equal(await source(page), 'a word\n\n- one\n- two\n\n#let x = 1');
+			// not in code
+			await put(page, (await source(page)).length);
+			await page.keyboard.press(`${mod}+b`);
+			await page.waitForTimeout(200);
+			ok((await source(page)).endsWith('#let x = 1'));
+		}
+	],
+	[
+		'pasting pictures, tables and addresses',
+		async (page, app) => {
+			await open(
+				page,
+				app,
+				await app.doc({
+					'ch/one.typ': 'Text ',
+					'main.typ': '#include "ch/one.typ"',
+					'images/a.txt': ''
+				})
+			);
+			await page.evaluate(() =>
+				(document.querySelector('[data-workspace]') as any).workspace.goto('/ch/one.typ', 5)
+			);
+			await page.waitForFunction(
+				() => document.querySelector('.cm-content')?.textContent === 'Text '
+			);
+			await put(page, 5);
+			const paste = (data: Record<string, string>, picture = false) =>
+				page.evaluate(
+					([data, picture]) => {
+						const all = new DataTransfer();
+						for (const [k, v] of Object.entries(data)) all.setData(k, v);
+						const png = Uint8Array.from(
+							atob(
+								'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
+							),
+							(c) => c.charCodeAt(0)
+						);
+						if (picture) all.items.add(new File([png], 'image.png', { type: 'image/png' }));
+						// (Firefox doesn't take over what a made-up event is given)
+						const e = new Event('paste', { bubbles: true, cancelable: true });
+						Object.defineProperty(e, 'clipboardData', { value: all });
+						document.querySelector('.cm-content')!.dispatchEvent(e);
+					},
+					[data, picture] as const
+				);
+			await paste({}, true);
+			const name = page.locator('.cm-name input');
+			await name.waitFor();
+			equal(await source(page), 'Text #image("/images/picture.png")');
+			await page.waitForFunction(() => document.activeElement?.closest('.cm-name'));
+			await page.keyboard.type('sketch');
+			await page.keyboard.press('Enter');
+			await name.waitFor({ state: 'detached' });
+			equal(await source(page), 'Text #image("/images/sketch.png")');
+			await idle(page);
+			ok((await shown(page)).includes('<image'));
+			equal(await page.locator('[aria-label="Problems"]').count(), 0);
+			// the text goes in one step
+			await page.keyboard.press(`${mod}+z`);
+			equal(await source(page), 'Text ');
+			await page.keyboard.press('End');
+			await paste({
+				'text/plain': 'a\tb',
+				'text/html': '<table><tr><th>A_1<th>B</tr><tr><td>1<td>2</tr></table>'
+			});
+			await page.waitForFunction(() =>
+				document.querySelector('.cm-content')!.textContent!.includes('table.header')
+			);
+			equal(
+				await source(page),
+				'Text #table(\n  columns: 2,\n  table.header([A\\_1], [B]),\n  [1], [2],\n)'
+			);
+			await put(page, 0);
+			await page.keyboard.press('Shift+ArrowRight');
+			await page.keyboard.press('Shift+ArrowRight');
+			await paste({ 'text/plain': 'https://typst.app/' });
+			await page.waitForFunction(() =>
+				document
+					.querySelector('.cm-content')!
+					.textContent!.startsWith('#link("https://typst.app/")[Te]xt')
+			);
+			await idle(page);
+			equal(await page.locator('[aria-label="Problems"]').count(), 0);
+		}
+	],
+	[
 		'packages are completed from the index',
 		async (page, app) => {
 			await open(page, app, await app.doc({ 'main.typ': '' }));

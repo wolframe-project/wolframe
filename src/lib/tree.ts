@@ -39,3 +39,11 @@ export function free(path: string, taken: (path: string) => boolean): string {
 	for (let n = 2; ; n++)
 		if (!taken(`${stem} (${n})${ext ?? ''}`)) return `${stem} (${n})${ext ?? ''}`;
 }
+
+/** The path of a file as it is written in the file `from`, in quotes. */
+export function quoted(path: string, from: string) {
+	const folder = parentOf(from);
+	const inside = !folder || path.startsWith(`${folder}/`);
+	const to = inside ? path.slice(folder ? folder.length + 1 : 0) : `/${path}`;
+	return `"${to.replace(/["\\]/g, '\\$&')}"`;
+}

@@ -48,6 +48,7 @@ export const theme = EditorView.theme({
 	'.typ-heading, .typ-strong, .typ-term': { fontWeight: '700' },
 	'.typ-emph': { fontStyle: 'italic' },
 	'.typ-comment': { ...quiet, fontStyle: 'italic' },
+	'.typ-comment [class*="typ-"]': { fontStyle: 'normal' },
 	'.typ-punct, .typ-marker, .typ-math-delim': quiet,
 
 	// others: a thin line, and their name for a moment after it moved (or under the pointer)
@@ -85,6 +86,88 @@ export const theme = EditorView.theme({
 	'.cm-tooltip': { ...popup, fontFamily: 'var(--font-sans)', fontSize: '13px' },
 	'.cm-tip': { maxWidth: '420px', padding: '8px 12px', whiteSpace: 'pre-wrap', lineHeight: '1.5' },
 	'.cm-tip-code': { fontFamily: mono, fontSize: '12px' },
+
+	'.cm-doc': {
+		width: '480px',
+		maxWidth: '90vw',
+		maxHeight: '360px',
+		overflow: 'auto',
+		overscrollBehavior: 'contain',
+		lineHeight: '1.5'
+	},
+	'.cm-doc-sig': {
+		padding: '10px 14px',
+		borderBottom: '1px solid var(--border)',
+		font: `12.5px/1.6 ${mono}`,
+		overflowWrap: 'anywhere'
+	},
+	'.cm-doc-sig:last-child': { borderBottom: 'none' },
+	'.cm-doc-text': {
+		padding: '10px 14px 12px',
+		display: 'flex',
+		flexDirection: 'column',
+		gap: '8px',
+		overflowWrap: 'anywhere'
+	},
+	'.cm-doc-item': { paddingLeft: '14px', position: 'relative' },
+	'.cm-doc-item::before': { content: '"–"', position: 'absolute', left: '0' },
+	'.cm-doc code, .cm-hint code': {
+		font: `12px ${mono}`,
+		background: 'var(--muted)',
+		borderRadius: '4px',
+		padding: '1px 4px'
+	},
+	'.cm-doc pre': {
+		padding: '8px 10px',
+		borderRadius: '7px',
+		background: 'var(--muted)',
+		font: `12px/1.6 ${mono}`,
+		whiteSpace: 'pre-wrap'
+	},
+	'.cm-doc h4': { marginTop: '4px', fontSize: '12px', fontWeight: '600', ...quiet },
+	'.cm-doc a, .cm-doc button': {
+		textDecoration: 'underline',
+		textUnderlineOffset: '2px',
+		cursor: 'pointer'
+	},
+	'.cm-doc-params': {
+		display: 'grid',
+		gridTemplateColumns: '104px minmax(0, 1fr)',
+		gap: '5px 12px'
+	},
+	'.cm-doc-params > b': { font: `500 12px/19.5px ${mono}` },
+	'.cm-doc small': { display: 'block', font: `11.5px/1.5 ${mono}`, ...quiet },
+	'.cm-doc-foot': {
+		padding: '8px 14px',
+		borderTop: '1px solid var(--border)',
+		fontSize: '12.5px',
+		...quiet
+	},
+	'.cm-hint': { maxWidth: 'min(480px, 90vw)', lineHeight: '1.5' },
+	'.cm-hint .cm-doc-sig': { padding: '8px 12px', ...quiet },
+	'.cm-hint .cm-doc-sig b': {
+		color: 'var(--foreground)',
+		fontWeight: '700',
+		textDecoration: 'underline',
+		textUnderlineOffset: '3px'
+	},
+	'.cm-hint-text': { padding: '7px 12px 9px' },
+	'.cm-hint-text > p': { display: 'inline' },
+	'.cm-hint-text small': { marginLeft: '6px', fontSize: '12.5px', ...quiet },
+	'.cm-name': { padding: '10px 12px', width: '330px', display: 'grid', gap: '7px' },
+	'.cm-name input': {
+		display: 'block',
+		width: '100%',
+		height: '32px',
+		marginTop: '7px',
+		padding: '0 10px',
+		borderRadius: '7px',
+		background: 'var(--muted)',
+		boxShadow: '0 0 0 2px var(--ring)',
+		outline: 'none'
+	},
+	'.cm-name small': { fontSize: '12px', ...quiet },
+	'.cm-dropCursor': { borderLeft: '1.5px dashed var(--foreground)' },
 	'.cm-tooltip.cm-tooltip-autocomplete > ul': {
 		fontFamily: mono,
 		fontSize: '12.5px',

@@ -29,8 +29,47 @@ export type Completion = {
 	/** What is inserted, with `${…}` for the places to fill in; null = the label. */
 	apply: string | null;
 	detail: string | null;
+	/** What it replaces, if that isn't the word at the cursor. */
+	over: [from: number, to: number] | null;
 };
-export type Hover = { code: boolean; text: string };
+/** `doc`: what is documented; `text` is then the value of a variable, or empty. */
+export type Hover = { code: boolean; text: string; doc: Doc | null };
+
+/** Written by anybody: only ever shown as text. */
+export type Block =
+	{ kind: 'text' | 'heading' | 'item'; inline: Inline[] } | { kind: 'code'; text: string };
+export type Inline =
+	| { kind: 'text'; text: string }
+	| { kind: 'code'; text: string }
+	| { kind: 'strong'; inline: Inline[] }
+	| { kind: 'emph'; inline: Inline[] }
+	| { kind: 'link'; inline: Inline[]; url: string | null; at: Target | null };
+export type Param = {
+	name: string;
+	types: string[];
+	default: string | null;
+	required: boolean;
+	named: boolean;
+	/** Takes any number of them. */
+	variadic: boolean;
+	docs: Block[];
+};
+export type Doc = {
+	name: string;
+	/** Null: it isn't a function. */
+	params: Param[] | null;
+	returns: string[];
+	docs: Block[];
+	/** In Typst's documentation. */
+	url: string | null;
+	/** Where it is defined. */
+	at: Target | null;
+};
+/** The call around the cursor; `active` is the parameter the cursor is in. */
+export type Signature = { doc: Doc; active: number | null; from: number };
+/** What is written at a place; "other": a comment, raw text or a string. */
+export type Mode = 'markup' | 'math' | 'code' | 'other';
+export type HeadingAt = { path: string; pos: number; level: number; text: string };
 export type Target = { path: string; from: number; to: number };
 export type Highlight = { from: number; to: number; class: string };
 /** On a page (from 0), in pt from its top left. */
