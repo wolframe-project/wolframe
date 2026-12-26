@@ -84,6 +84,15 @@ impl WasmCore {
     pub fn hover(&self, path: &str, pos: usize) -> JsValue {
         js(&self.0.hover(path, pos))
     }
+    pub fn signature(&self, path: &str, pos: usize) -> JsValue {
+        js(&self.0.signature(path, pos))
+    }
+    pub fn mode(&self, path: &str, pos: usize) -> String {
+        self.0.mode(path, pos).into()
+    }
+    pub fn outline(&self) -> JsValue {
+        js(&self.0.outline())
+    }
     pub fn definition(&self, path: &str, pos: usize) -> JsValue {
         js(&self.0.definition(path, pos))
     }

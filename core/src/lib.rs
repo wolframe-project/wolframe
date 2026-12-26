@@ -3,6 +3,7 @@
 //! `Core` is plain Rust (tested natively); `wasm.rs` hands it to JavaScript. Paths are absolute
 //! within the document ("/ch1.typ"), positions are UTF-16 offsets as in CodeMirror and Yjs.
 
+mod docs;
 mod files;
 mod ide;
 mod packages;
@@ -23,7 +24,10 @@ use typst::{Library, LibraryExt, World, WorldExt};
 use typst_layout::PagedDocument;
 
 use files::File;
-pub use ide::{Completion, Highlight, Hover, Jump, Place, Target};
+pub use docs::{Block, Doc, Inline, Param};
+pub use ide::{
+    Completion, HeadingAt, Highlight, Hover, Jump, Place, Signature, Target,
+};
 use packages::Packages;
 pub use packages::Fetch;
 
