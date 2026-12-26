@@ -1,6 +1,15 @@
 import { expect, test } from 'bun:test';
 import * as Y from 'yjs';
-import { MOST, replace, search, undoable, write, type Query } from '../src/lib/across.ts';
+import {
+	MOST,
+	placesIn,
+	replacing,
+	search,
+	undoable,
+	write,
+	type Hit,
+	type Query
+} from '../src/lib/across.ts';
 import { addBlob, addText, addWord, files, rename, words } from '../src/lib/project.ts';
 
 const make = (all: Record<string, string>) => {
@@ -17,6 +26,10 @@ const query = (find: string, more: Partial<Query> = {}): Query => ({
 	regexp: false,
 	...more
 });
+function replace(doc: Y.Doc, hits: Hit[], by: string, q: Query) {
+	const changes = replacing(doc, hits, by, q);
+	return { says: placesIn(changes), undo: undoable(doc, () => write(doc, changes)) };
+}
 const found = (doc: Y.Doc, q: Query) =>
 	search(files(doc), q)!.flatMap(({ file, hits }) =>
 		hits.map((h) => `${file.path}:${h.line} ${h.before}[${h.text}]${h.after}`)
@@ -44,6 +57,7 @@ test('emoji, special characters, more lines', () => {
 test('not without end', () => {
 	const doc = make({ 'a.typ': 'a'.repeat(MOST + 10), 'b.typ': 'a' });
 	expect(found(doc, query('a'))).toHaveLength(MOST);
+	expect(search(files(doc), query('a'), Infinity)![0].hits).toHaveLength(MOST + 10);
 });
 test('replaces all, and one undo takes it back', () => {
 	const doc = make({ 'a.typ': 'one two one', 'b.typ': 'one', 'c.typ': 'two' });
@@ -51,7 +65,7 @@ test('replaces all, and one undo takes it back', () => {
 	const q = query('one');
 	const hits = () => search(files(doc), q)!.flatMap((f) => f.hits);
 	const r = replace(doc, hits(), 'three $& \\n', q);
-	expect([r.count, r.files]).toEqual([3, 2]);
+	expect(r.says).toBe('3 places in 2 files');
 	expect(texts(doc)['a.typ']).toBe('three $& \\n two three $& \\n');
 	// written since, also right beside it
 	files(doc)[0].text!.insert(0, 'new ');
@@ -71,7 +85,7 @@ test('what has changed meanwhile stays', () => {
 	const q = query('one');
 	const hits = search(files(doc), q)!.flatMap((f) => f.hits);
 	files(doc)[0].text!.insert(5, 'x');
-	expect(replace(doc, hits, 'two', q).count).toBe(2);
+	expect(replace(doc, hits, 'two', q).says).toBe('2 places in 2 files');
 	expect(texts(doc)).toEqual({ 'a.typ': 'two oxne', 'b.typ': 'two' });
 });
 test('changes of the compiler, with a new path in the same step', () => {

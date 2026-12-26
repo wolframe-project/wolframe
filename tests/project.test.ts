@@ -9,7 +9,6 @@ import {
 	removeFile,
 	removeFiles,
 	rename,
-	renameFolder,
 	replaceFile
 } from '../src/lib/project.ts';
 
@@ -65,13 +64,6 @@ describe('files', () => {
 		const d = new Y.Doc();
 		addText(d, 'a.typ', '\uFEFFa\r\nb\rc');
 		expect(files(d)[0].text!.toString()).toBe('a\nb\nc');
-	});
-	test('a folder is renamed with all in it, and only it', () => {
-		const d = new Y.Doc();
-		for (const p of ['img/a', 'img/x/b', 'imgs/c', 'img.typ']) addText(d, p, '');
-		renameFolder(d, 'img', 'pics/old');
-		expect(paths(d)).toEqual(['img.typ', 'imgs/c', 'pics/old/a', 'pics/old/x/b']);
-		expect(() => renameFolder(d, 'pics', 'pics/in')).toThrow();
 	});
 	test('the same path twice: both reachable, with the same names on both sides', () => {
 		const a = new Y.Doc();

@@ -62,8 +62,7 @@ export function download(name: string, data: Uint8Array<ArrayBuffer>, type: stri
 	setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
-/** "3 documents", "1 folder" */
-export const count = (n: number, what: string) => `${n} ${what}${n === 1 ? '' : 's'}`;
+export { count } from './count.ts';
 
 /** "x is in the trash", with a way back. */
 export async function toTrash(doc: { id: string; title: string }, changed: () => unknown) {

@@ -3,18 +3,21 @@ import type { EditorView } from '@codemirror/view';
 import { tick, untrack } from 'svelte';
 import * as Y from 'yjs';
 import { toast } from 'svelte-sonner';
-import { api, attempt, LIBRARY } from './api.ts';
+import { undoable, write, type Found } from './across.ts';
+import { api, attempt, count, LIBRARY } from './api.ts';
 import { withPackages } from './bundle.ts';
 import { openCore, type Compiler } from './core/client.svelte.ts';
 import type { Place } from './core/types.ts';
+import { spotAt, type Spot } from './editor/spot.ts';
 import { nearest } from './package.ts';
-import { files, guessMain, type FileEntry } from './project.ts';
+import { files, guessMain, rename, type FileEntry } from './project.ts';
 import type { DocInfo } from './server/docs.ts';
 import type { OwnPackage, Status } from './server/own.ts';
 import { firstPage } from './picture.ts';
 import { holdOpen } from './signout.ts';
 import { openDoc, type Sync } from './sync.ts';
 import * as tabs from './tabs.ts';
+import { nameOf } from './tree.ts';
 import { unzip, zip, type Packed } from './zip.ts';
 
 /** The files of a package of our own (`markus/sheet`), null if it can't be had. */
@@ -30,6 +33,15 @@ async function packageFiles(name: string, version: string, doc: string): Promise
 	}));
 }
 
+export type Citing = {
+	/** The file, null = only add it to the sources. */
+	id: string | null;
+	/** What it replaces: the `@` typed. */
+	spot: Spot | null;
+	typed: string;
+};
+let steps = 0;
+
 export class Workspace {
 	readonly sync: Sync;
 	compiler = $state.raw<Compiler | null>(null);
@@ -38,8 +50,10 @@ export class Workspace {
 	files = $state.raw<FileEntry[]>([]);
 	#open = $state('');
 	tabs = $state.raw(tabs.none);
-	/** Where the editor should go; a new object each time. */
-	spot = $state.raw<{ at: number } | null>(null);
+	/** Where the editor should go, up to `to` selected; a new object each time. */
+	spot = $state.raw<{ at: number; to?: number } | null>(null);
+	/** What is selected in the editor. */
+	selection = $state.raw<{ id: string; ranges: [from: number, to: number][] } | null>(null);
 	/** Where the preview should go. */
 	place = $state.raw<Place[] | null>(null);
 	/** Where the cursor is; the preview only moves if that can't be seen. */
@@ -52,6 +66,15 @@ export class Workspace {
 		return this.files.find((f) => f.path === path)?.id ?? '';
 	});
 	file = $derived(this.files.find((f) => f.id === this.open));
+
+	/** Finding in all files: open or not, what for, and what was found. */
+	finding = $state(false);
+	/** Grows whenever somebody calls it up. */
+	called = $state(0);
+	query = $state({ find: '', by: '', exact: false, regexp: false });
+	found = $state.raw<Found[]>([]);
+	/** Asks for a source, to be cited at this place. */
+	citing = $state.raw<Citing | null>(null);
 
 	/** It has a `typst.toml`: other documents can import it. */
 	isPackage = $derived(this.files.some((f) => f.path === 'typst.toml'));
@@ -140,7 +163,44 @@ export class Workspace {
 		return r.ok ? new Uint8Array(await r.arrayBuffer()) : null;
 	};
 
+	/** Changes in several files that were the last thing done here, each with how to take it back. */
+	#steps: (() => void)[] = [];
+	#stepping = false;
+	/** Changes more than the open file, as one step: Ctrl/Cmd+Z takes all of it back, as does the
+	 *  "Undo" beside what it `says`. */
+	step(run: () => void, says = '') {
+		const alone = (run: () => void) => {
+			this.#stepping = true;
+			try {
+				run();
+			} finally {
+				this.#stepping = false;
+			}
+		};
+		let undo: () => void;
+		alone(() => (undo = undoable(this.sync.doc, run)));
+		let done = false;
+		const back = () => {
+			if (done) return;
+			done = true;
+			this.#steps = this.#steps.filter((s) => s !== back);
+			toast.dismiss(id);
+			alone(undo);
+		};
+		this.#steps.push(back);
+		// (each its own: the next one must not take away the "Undo" of this one)
+		const id = `step-${++steps}`;
+		if (says) toast(says, { id, duration: 30_000, action: { label: 'Undo', onClick: back } });
+	}
+	/** Takes back the last step, if nothing was written here since. */
+	stepBack(): boolean {
+		const back = this.#steps.at(-1);
+		back?.();
+		return !!back;
+	}
+
 	#onChange = (events: Y.YEvent<Y.AbstractType<unknown>>[]) => {
+		if (!this.#stepping && events.some((e) => e.transaction.local)) this.#steps = [];
 		// (written here, not by somebody else)
 		for (const e of events)
 			if (e.target instanceof Y.Text && e.transaction.local) this.keep(String(e.path[0]));
@@ -165,6 +225,61 @@ export class Workspace {
 		await tick();
 		this.view?.dispatch(this.view.state.replaceSelection(make(last.path)));
 		this.view?.focus();
+	}
+
+	/** Finds in all files, first what is selected. */
+	findAll() {
+		const { view } = this;
+		if (view?.hasFocus) {
+			const { from, to } = view.state.selection.main;
+			const chosen = view.state.sliceDoc(from, to);
+			if (chosen.trim() && !chosen.includes('\n'))
+				Object.assign(this.query, { find: chosen, regexp: false });
+		}
+		this.finding = true;
+		this.called++;
+	}
+	/** Asks for a source, to be cited where the cursor is. */
+	cite(from?: number, to?: number, typed = '') {
+		const { file, view } = this;
+		if (this.readOnly) return;
+		if (!file?.text || !file.path.endsWith('.typ') || !view)
+			return void (this.citing = { id: null, spot: null, typed });
+		const main = view.state.selection.main;
+		this.citing = {
+			id: file.id,
+			spot: spotAt(file.text, from ?? main.head, to ?? main.head),
+			typed
+		};
+	}
+
+	/** Gives files other paths, and changes the paths to them in the text. False: they aren't what
+	 *  they were any more. */
+	async move(moves: { id: string; from: string; to: string }[]): Promise<boolean> {
+		const changes =
+			(await this.compiler?.steady(() =>
+				this.compiler!.moved(moves.map(({ from, to }) => ['/' + from, '/' + to]))
+			)) ?? [];
+		const now = files(this.sync.doc);
+		const same = moves.every(({ id, from }) => now.find((f) => f.id === id)?.path === from);
+		const going = new Set(moves.map((m) => m.id));
+		const taken = now.some(
+			(f) => !going.has(f.id) && moves.some((m) => `${f.path}/`.startsWith(`${m.to}/`))
+		);
+		if (this.readOnly || !same || taken) {
+			toast('Somebody changed the files meanwhile. Try again');
+			return false;
+		}
+		const run = () => {
+			write(this.sync.doc, changes);
+			for (const { id, to } of moves) rename(this.sync.doc, id, to);
+		};
+		const n = changes.length;
+		// (a file that moves can also have paths to others in it)
+		const only = moves.length === 1 && !changes.some((c) => c.path === '/' + moves[0].from);
+		const what = only ? ` to ${nameOf(moves[0].to)}` : '';
+		this.step(run, n ? `${count(n, 'path')}${what} changed too` : '');
+		return true;
 	}
 
 	/** All files as a ZIP, also those the server doesn't have yet, and with `packages` the own ones it
@@ -221,13 +336,13 @@ export class Workspace {
 
 	/** Opens a place in a file; paths start with "/", as the compiler's do, or with a package. `word` is
 	 *  what was clicked. */
-	goto(path: string, at: number, word = '') {
+	goto(path: string, at: number, word = '', to?: number) {
 		const own = /^@(?!preview\/)(.+?):(.+?)(\/.+)$/.exec(path);
 		if (own) return void this.#gotoPackage(own[1], own[2], own[3], at, word);
 		const f = this.files.find((f) => '/' + f.path === path);
 		if (!f) return;
 		this.open = f.id;
-		if (f.text) this.spot = { at };
+		if (f.text) this.spot = { at, to };
 	}
 	/** The package's document, in a new tab. */
 	#gotoPackage(name: string, version: string, path: string, at: number, word: string) {

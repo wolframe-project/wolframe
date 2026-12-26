@@ -139,7 +139,7 @@ await run([
 
 			await menuOf(page, 'img', 'Delete');
 			await file(page, 'img').waitFor({ state: 'detached' });
-			await button(page, 'Undo').click();
+			await page.locator('li', { hasText: 'is deleted' }).getByText('Undo').click();
 			await file(page, 'img/x.typ').waitFor();
 
 			await button(page, 'New file, folder or upload').click();

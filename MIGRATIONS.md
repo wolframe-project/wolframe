@@ -2,6 +2,13 @@
 
 Newest first. Each entry says what changed, whether existing data keeps working, and what to do when upgrading.
 
+## 2026-12-26: Round 7, long documents
+
+**No action needed.** The database stays as it is. An older version of Wolframe still opens every document; it only ignores the words.
+
+- A document's `Y.Doc` has a second map, `words`: words that are spelt right in this document, each with `true`. Made when the first one is added, copied with the document, not in its ZIP.
+- The server gets the dictionaries from `cdn.jsdelivr.net`, like the fonts (once, kept in `DATA_DIR/dictionaries`), and now also asks `api.crossref.org` for sources. Without a way there, spelling and "Find a source…" don't work, everything else does.
+
 ## 2026-12-25: Round 5, history
 
 **No action needed.** The database is extended at the first start. An older version of Wolframe still runs with it. The history also covers what was written before. `GET /api/doc/<id>/events` gives readers only the edits of the last minute.

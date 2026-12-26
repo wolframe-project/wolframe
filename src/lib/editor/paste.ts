@@ -2,7 +2,7 @@
 import { StateEffect, StateField, type Extension } from '@codemirror/state';
 import { dropCursor, EditorView, showTooltip, type TooltipView } from '@codemirror/view';
 import { toast } from 'svelte-sonner';
-import * as Y from 'yjs';
+import type * as Y from 'yjs';
 import { attempt } from '../api.ts';
 import type { Compiler } from '../core/client.svelte.ts';
 import { cleanPath, rename } from '../project.ts';
@@ -11,6 +11,7 @@ import { addPicture, upload } from '../upload.ts';
 import type { Workspace } from '../workspace.svelte.ts';
 import { cells, table } from './convert.ts';
 import { el } from './docs.ts';
+import { placeOf, spotAt, type Spot } from './spot.ts';
 
 /** The picture that is getting its name, and where its path is in the text. */
 type Naming = {
@@ -25,9 +26,6 @@ const ask = StateEffect.define<Naming | null>();
 
 const isPicture = (f: { type: string }) => f.type.startsWith('image/');
 
-/** A place in the shared text: it stays right whatever is written meanwhile, by anybody. */
-type Spot = { from: Y.RelativePosition; to: Y.RelativePosition };
-
 export function pasting(
 	ws: Workspace,
 	compiler: Compiler,
@@ -39,16 +37,8 @@ export function pasting(
 ): Extension {
 	const file = () => ws.files.find((f) => f.id === id);
 	const path = () => file()?.path ?? '';
-	const spot = (from: number, to = from): Spot => ({
-		// (what is typed on after a paste comes after it)
-		from: Y.createRelativePositionFromTypeIndex(text, from, from === to ? -1 : 0),
-		to: Y.createRelativePositionFromTypeIndex(text, to, -1)
-	});
-	const find = ({ from, to }: Spot) => {
-		const at = (p: Y.RelativePosition) =>
-			Y.createAbsolutePositionFromRelativePosition(p, ws.sync.doc)?.index ?? 0;
-		return { from: at(from), to: Math.max(at(from), at(to)) };
-	};
+	const spot = (from: number, to = from) => spotAt(text, from, to);
+	const find = (at: Spot) => placeOf(ws.sync.doc, at);
 	const modeAt = async (at: Spot) =>
 		(await compiler.steady(() => compiler.mode('/' + path(), find(at).from))) ?? 'other';
 	const shown = (view: EditorView) => view.dom.isConnected && ws.open === id;

@@ -88,14 +88,6 @@ export const addBlob = (doc: Y.Doc, path: string, hash: string) => add(doc, path
 export function rename(doc: Y.Doc, id: string, path: string) {
 	entry(doc, id)?.set('path', valid(path));
 }
-export function renameFolder(doc: Y.Doc, from: string, to: string) {
-	valid(to);
-	if (`${to}/`.startsWith(`${from}/`)) throw new Error('A folder cannot go into itself');
-	doc.transact(() => {
-		for (const f of files(doc))
-			if (f.path.startsWith(`${from}/`)) rename(doc, f.id, to + f.path.slice(from.length));
-	});
-}
 export function removeFile(doc: Y.Doc, id: string) {
 	map(doc).delete(id);
 }

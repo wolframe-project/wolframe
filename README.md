@@ -9,6 +9,7 @@ A self-hosted editor for [Typst](https://typst.app): text on the left, the finis
 - Own packages: write a layout once, `#import "@your-name/package:1.0.0"` in every document, start new ones from its template
 - Completion, errors with their place, jumps between text and pages; the documentation of Typst and of your own functions ([tidy](https://typst.app/universe/package/tidy)) where the pointer is
 - Tabs, quick open, several cursors; pictures and tables straight from the clipboard
+- For long documents: an outline with word counts, find and replace in all files, sources by author, title or DOI, spell check for German and English, new names for labels, functions and files everywhere at once
 - Keeps working offline or after the login has ended, and sends the rest later
 - PDF export
 
@@ -30,11 +31,23 @@ Ctrl is Cmd on a Mac.
 | Ctrl+D                        | One more cursor at the next place with the same word                          |
 | Ctrl+Alt+↑/↓, Alt+click, drag | One more cursor above, below or anywhere; Alt+drag marks a column             |
 | Ctrl+F                        | Find and replace in this file                                                 |
+| Ctrl+Shift+F                  | Find and replace in all files                                                 |
+| F2                            | Another name for a label, function, variable or source, in all files          |
+| `@`                           | Cite: what the document has, and "Find a source…"                             |
+| Right click on a marked word  | How it could be spelt; add it to the document's words                         |
 | Enter in a list or `///`      | Goes on with it; on an empty item it ends the list                            |
 
 - **Pasting:** a picture goes into the folder `images` or `img` if there is one, otherwise beside the file, and asks for its name. A table from a web page or a spreadsheet becomes `#table(…)`, an address over selected text a link. With Shift it is pasted as plain text. A picture can also be dropped where it should go.
 - **Documentation of your own functions:** write it in `///` lines above the function and its parameters, as [tidy](https://typst.app/universe/package/tidy) wants it. Typing `///` above a function offers to write them all.
 - **"Follow the cursor"** at the end of the zoom bar keeps the place you write at in view.
+
+## Long documents
+
+- **Outline:** below the files, all headings in the order they are printed in, through every `#include "…"`. The number of words is that of the text itself: no code, formulas, comments or bibliography. With a selection it says how many are selected.
+- **Changes in several files** (replace all, a new name, a new source) are one step: Ctrl+Z right afterwards takes all of it back, "Undo" in the message also later. Only what you changed goes back, not what others wrote since.
+- **A new name** isn't given if something else would then mean something else. If a file gets another name or folder, the paths to it in the text change too.
+- **Sources** come from [Crossref](https://www.crossref.org), which can take some seconds. The server asks, and sends only what was typed. A new one goes into the `.bib` file of the document; without one, `refs.bib` and the bibliography at the end of the main file are made. Sources in a `.yml` file can be cited, but not added to.
+- **Spelling** is checked in the browser, no text is sent anywhere. The language is that of `#set text(lang: "de")`, otherwise English; in German text English words are fine too, other languages aren't checked. Words added to a document hold for everybody who writes in it. The ⋯ menu switches it off for this browser. The server downloads the dictionaries once.
 
 ## Writing together
 
@@ -100,7 +113,7 @@ A server with little memory (under about 4 GB free) may not manage that. `build/
 | `API_TOKEN`       | unset           | lets Commonplace list and search documents, see below; unset: it can't         |
 | `HISTORY_DAYS`    | unset           | versions without a name are removed after this many days; unset or `0`: never  |
 | `ADMIN_GROUP`     | unset           | this group can download all documents, see above; unset: nobody can            |
-| `DATA_DIR`        | `/data`         | database, files, packages, fonts, backups                                      |
+| `DATA_DIR`        | `/data`         | database, files, packages, fonts, dictionaries, backups                        |
 | `PORT`            | `3000`          |                                                                                |
 | `TZ`              | the container's | backups are made after 3 o'clock                                               |
 | `DEV_USER`        | unset           | the user during development; ignored with `NODE_ENV=production`                |

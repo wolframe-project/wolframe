@@ -9,59 +9,19 @@ import {
 	type CompletionResult
 } from '@codemirror/autocomplete';
 import { foldService } from '@codemirror/language';
-import {
-	EditorSelection,
-	EditorState,
-	Prec,
-	StateEffect,
-	StateField,
-	type Extension,
-	type Range
-} from '@codemirror/state';
-import {
-	Decoration,
-	EditorView,
-	hoverTooltip,
-	keymap,
-	ViewPlugin,
-	type DecorationSet,
-	type ViewUpdate
-} from '@codemirror/view';
+import { EditorSelection, EditorState, Prec, type Extension } from '@codemirror/state';
+import { EditorView, hoverTooltip, keymap, ViewPlugin, type ViewUpdate } from '@codemirror/view';
 import type { Compiler } from '../core/client.svelte.ts';
 import type { Diagnostic } from '../core/types.ts';
+import { mac } from '../keys.ts';
 import type { OwnPackage } from '../server/own.ts';
 import { docs } from './docs.ts';
 import { hints } from './hints.ts';
+import { marks, ranges } from './marks.ts';
 import { goOn, wrap } from './write.ts';
 
-/** Marks set from outside, which move along with the text until the next ones come. */
-function marks() {
-	const set = StateEffect.define<DecorationSet>();
-	const field = StateField.define<DecorationSet>({
-		create: () => Decoration.none,
-		update(now, tr) {
-			now = now.map(tr.changes);
-			for (const e of tr.effects) if (e.is(set)) now = e.value;
-			return now;
-		},
-		provide: (f) => EditorView.decorations.from(f)
-	});
-	return { set, field };
-}
 const colours = marks();
 const problems = marks();
-
-/** Marks of these ranges; those outside the text are cut off. */
-function ranges(length: number, all: { from: number; to: number; class: string }[]) {
-	const out: Range<Decoration>[] = [];
-	for (const { from, to, class: name } of all)
-		if (from < Math.min(to, length))
-			// what is typed at the end gets the same colour until the answer comes
-			out.push(
-				Decoration.mark({ class: name, inclusiveEnd: true }).range(from, Math.min(to, length))
-			);
-	return Decoration.set(out, true);
-}
 
 const colouring = (compiler: Compiler, path: string) =>
 	ViewPlugin.fromClass(
@@ -179,6 +139,35 @@ const complete =
 		};
 	};
 
+/** After `@`, below what there is: a source from elsewhere. */
+const citing =
+	(compiler: Compiler, path: string, cite: (from: number, to: number, typed: string) => void) =>
+	async (cx: CompletionContext): Promise<CompletionResult | null> => {
+		const start = cx.matchBefore(/@[\p{L}\p{N}_:.-]*$/u);
+		if (!start || cx.state.readOnly) return null;
+		const mode = await compiler.steady(() => compiler.mode(path, start.from));
+		if (mode !== 'markup') return null;
+		const result = (from: number, typed: string): CompletionResult => ({
+			from,
+			options: [
+				{
+					// (it is there whatever is typed)
+					label: typed,
+					displayLabel: 'Find a source…',
+					detail: 'by author, title or DOI',
+					section: LAST,
+					apply: (_view, _me, from, to) => cite(from - 1, to, typed)
+				}
+			],
+			update: (_now, from, _to, cx) => {
+				const typed = cx.state.sliceDoc(from, cx.pos);
+				return /^[\p{L}\p{N}_:.-]*$/u.test(typed) ? result(from, typed) : null;
+			}
+		});
+		return result(start.from + 1, start.text.slice(1));
+	};
+const LAST = { name: 'last', rank: 1, header: () => document.createElement('span') };
+
 // ---- all together ----
 
 /** Headings fold up to the next one of their level, brackets up to the line that closes them. */
@@ -284,7 +273,9 @@ const writing = (compiler: Compiler, path: string) => {
 export const typst = (
 	compiler: Compiler,
 	path: string,
-	goto: (path: string, at: number, word: string) => void
+	goto: (path: string, at: number, word: string) => void,
+	/** Asks for a source to be cited there. */
+	cite?: (from: number, to: number, typed: string) => void
 ): Extension => [
 	colours.field,
 	problems.field,
@@ -299,7 +290,11 @@ export const typst = (
 			closeBrackets: { brackets: ['(', '[', '{', '"', '$'] }
 		}
 	]),
-	autocompletion({ override: [complete(compiler, path)], icons: false, maxRenderedOptions: 60 }),
+	autocompletion({
+		override: [complete(compiler, path), ...(cite ? [citing(compiler, path, cite)] : [])],
+		icons: false,
+		maxRenderedOptions: 60
+	}),
 	hoverTooltip(async (_, pos) => {
 		const tip = await compiler.hover(path, pos);
 		if (!tip) return null;
@@ -317,7 +312,8 @@ export const typst = (
 	}),
 	EditorView.domEventHandlers({
 		mousedown(e, view) {
-			if (!(e.metaKey || e.ctrlKey) || e.button !== 0) return false;
+			// (Ctrl+click on a Mac is a right click)
+			if (!(mac ? e.metaKey : e.ctrlKey) || e.button !== 0) return false;
 			const pos = view.posAtCoords(e);
 			if (pos === null) return false;
 			e.preventDefault();

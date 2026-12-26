@@ -3,6 +3,10 @@ const KEY = 'wolframe:prefs';
 const standard = {
 	files: true,
 	preview: true,
+	/** The headings, below the files. */
+	outline: true,
+	/** Words that are spelt wrong are marked. */
+	spelling: true,
 	/** In pixels. */
 	filesWidth: 240,
 	/** Share of the window. */

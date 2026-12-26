@@ -6,13 +6,17 @@
 	import Eye from '@lucide/svelte/icons/eye';
 	import FileText from '@lucide/svelte/icons/file-text';
 	import HistoryIcon from '@lucide/svelte/icons/history';
+	import ListTree from '@lucide/svelte/icons/list-tree';
 	import Lock from '@lucide/svelte/icons/lock';
 	import LogOut from '@lucide/svelte/icons/log-out';
 	import Package from '@lucide/svelte/icons/package';
 	import PanelLeft from '@lucide/svelte/icons/panel-left';
 	import PanelRight from '@lucide/svelte/icons/panel-right';
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
+	import Search from '@lucide/svelte/icons/search';
 	import Settings2 from '@lucide/svelte/icons/settings-2';
+	import SpellCheck from '@lucide/svelte/icons/spell-check';
+	import TextQuote from '@lucide/svelte/icons/text-quote';
 	import UserPlus from '@lucide/svelte/icons/user-plus';
 	import WifiOff from '@lucide/svelte/icons/wifi-off';
 	import type { Component } from 'svelte';
@@ -39,6 +43,7 @@
 		narrow,
 		list,
 		toggleList,
+		findAll,
 		keep
 	}: {
 		ws: Workspace;
@@ -46,6 +51,7 @@
 		/** The list of files is shown. */
 		list: boolean;
 		toggleList: () => void;
+		findAll: () => void;
 		/** Asks what to do with changes that can't be sent any more. */
 		keep: () => void;
 	} = $props();
@@ -156,10 +162,22 @@
 			...(making ? [] : [command('Download the PDF', Download, pdf)]),
 			...inMenu.slice(0, zipAt),
 			...(canShare ? [command('Share…', UserPlus, () => (sharing = true))] : []),
+			command('Find in all files', Search, findAll),
+			...(ws.readOnly ? [] : [command('Find a source…', TextQuote, () => ws.cite())]),
 			command(`${seen(list)} the file list`, PanelLeft, toggleList),
 			command(`${seen(prefs.preview)} the preview`, PanelRight, () =>
 				remember({ preview: !prefs.preview })
 			),
+			command(`${seen(prefs.outline)} the outline`, ListTree, () =>
+				remember({ outline: !prefs.outline })
+			),
+			...(ws.readOnly
+				? []
+				: [
+						command(`${seen(prefs.spelling)} spelling mistakes`, SpellCheck, () =>
+							remember({ spelling: !prefs.spelling })
+						)
+					]),
 			...inMenu.slice(zipAt),
 			...(known ? [command('Release…', Package, release)] : [])
 		];
@@ -269,6 +287,11 @@
 		<Menu.Item closeOnSelect={false} onSelect={() => remember({ preview: !prefs.preview })}>
 			<PanelRight />Preview<Menu.Shortcut>{prefs.preview ? 'Shown' : 'Hidden'}</Menu.Shortcut>
 		</Menu.Item>
+		{#if !ws.readOnly}
+			<Menu.Item closeOnSelect={false} onSelect={() => remember({ spelling: !prefs.spelling })}>
+				<SpellCheck />Spelling<Menu.Shortcut>{prefs.spelling ? 'On' : 'Off'}</Menu.Shortcut>
+			</Menu.Item>
+		{/if}
 		{#if ws.info?.guest && ws.sync.role}
 			<Menu.Separator />
 			<Menu.Item

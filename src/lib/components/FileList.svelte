@@ -15,7 +15,8 @@
 	import { SvelteSet } from 'svelte/reactivity';
 	import { attempt, count, download } from '#lib/api.ts';
 	import { fileIcon } from '#lib/icons.ts';
-	import { addText, cleanPath, removeFiles, rename, renameFolder } from '#lib/project.ts';
+	import { addText, cleanPath, removeFiles } from '#lib/project.ts';
+	import { prefs } from '#lib/prefs.svelte.ts';
 	import { join, parentOf, rows, type Row } from '#lib/tree.ts';
 	import { upload as put } from '#lib/upload.ts';
 	import type { Workspace } from '#lib/workspace.svelte.ts';
@@ -72,22 +73,25 @@
 			if (!closed.delete(r.path)) closed.add(r.path);
 		}
 	}
-	function moveTo(r: { path: string; file?: { id: string } }, path: string) {
-		if (r.file) rename(doc, r.file.id, path);
-		else {
-			renameFolder(doc, r.path, path);
-			empty = empty.map((p) =>
-				`${p}/`.startsWith(`${r.path}/`) ? path + p.slice(r.path.length) : p
-			);
-			if (closed.delete(r.path)) closed.add(path);
-			if (folder === r.path) folder = path;
-		}
+	/** The paths to it in the text change too. */
+	async function moveTo(r: { path: string; file?: { id: string } }, path: string) {
+		if (!r.file && `${path}/`.startsWith(`${r.path}/`))
+			return void toast('A folder can’t go into itself');
+		const other = (p: string) => path + p.slice(r.path.length);
+		const going = r.file
+			? [{ id: r.file.id, path: r.path }]
+			: ws.files.filter((f) => f.path.startsWith(`${r.path}/`));
+		const moves = going.map((f) => ({ id: f.id, from: f.path, to: other(f.path) }));
+		if ((moves.length && !(await ws.move(moves))) || r.file) return;
+		empty = empty.map((p) => (`${p}/`.startsWith(`${r.path}/`) ? other(p) : p));
+		if (closed.delete(r.path)) closed.add(path);
+		if (folder === r.path) folder = path;
 	}
 	function renamed(r: Row, name: string | null) {
 		if (name) {
 			const path = pathFor(parentOf(r.path), name);
 			if (!path) return false;
-			moveTo(r, path);
+			void moveTo(r, path);
 		}
 		renaming = '';
 	}
@@ -169,7 +173,7 @@
 			if (!r) return void upload([...e.dataTransfer!.files], to);
 			if (!open) return;
 			const path = pathFor(to, r.name);
-			if (path) moveTo(r, path);
+			if (path) void moveTo(r, path);
 			closed.delete(to);
 		}
 	});
@@ -223,7 +227,7 @@
 
 <nav
 	aria-label="Files"
-	class="flex h-full flex-col bg-panel"
+	class={['flex min-h-0 flex-col bg-panel', prefs.outline ? 'flex-initial' : 'flex-1']}
 	{...target('')}
 	ondragleave={(e) => !e.currentTarget.contains(e.relatedTarget as Node) && (over = null)}
 >

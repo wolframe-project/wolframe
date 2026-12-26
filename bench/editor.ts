@@ -1,7 +1,8 @@
-// Measures the real editor in the built app: `bun bench/editor.ts [firefox|chromium] [thesis|slides] [end] [hint] [together]`.
+// Measures the real editor in the built app: `bun bench/editor.ts [firefox|chromium] [thesis|slides] [end] [hint] [together] [plain]`.
 // `together`: somebody else writes in the same file meanwhile, in a browser of their own.
 // `end`: at the end of a paragraph, where a space changes nothing, and with code that is wrong until it is finished.
 // `hint`: inside a call, with its parameters shown and the preview following the cursor.
+// `plain`: without outline and spelling, to see what they cost.
 // From a letter typed until the page with it is painted. Results go to docs/round-0.md by hand.
 import { chromium, firefox } from 'playwright-core';
 import { app } from '../tests/browser/app-server.ts';
@@ -23,6 +24,8 @@ const a = await app();
 const browser = await (args.includes('chromium') ? chromium : firefox).launch();
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
 page.on('pageerror', (e) => console.log('page error', e.message));
+if (args.includes('plain'))
+	await page.addInitScript(() => localStorage.setItem('wolframe:prefs', '{"outline":false,"spelling":false}'));
 const id = await a.doc(files);
 await page.goto(`${a.url}/d/${id}`);
 await page.waitForSelector('[data-page]', { timeout: 60_000 });

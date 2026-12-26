@@ -10,11 +10,15 @@
 	import Grip from '#lib/components/app/Grip.svelte';
 	import Editor from '#lib/components/Editor.svelte';
 	import FileList from '#lib/components/FileList.svelte';
+	import FindAll from '#lib/components/FindAll.svelte';
 	import FileView from '#lib/components/FileView.svelte';
+	import Outline from '#lib/components/Outline.svelte';
 	import Preview from '#lib/components/Preview.svelte';
 	import Problems from '#lib/components/Problems.svelte';
+	import Sources from '#lib/components/Sources.svelte';
 	import Tabs from '#lib/components/Tabs.svelte';
 	import TopBar from '#lib/components/TopBar.svelte';
+	import { mac } from '#lib/keys.ts';
 	import { prefs, remember } from '#lib/prefs.svelte.ts';
 	import { Workspace } from '#lib/workspace.svelte.ts';
 	import type { PageProps } from './$types';
@@ -143,33 +147,70 @@
 		untrack(() => (drawer = false));
 	});
 	const MIN = 280;
-	const files = $derived(prefs.files && !narrow);
-	const left = $derived(files ? Math.min(prefs.filesWidth, width - 2 * MIN) : 0);
+	const finding = $derived(!!ws?.finding);
+	const files = $derived((prefs.files || finding) && !narrow);
+	/** The lines that were found need more room than names. */
+	const least = $derived(finding ? 300 : 160);
+	const left = $derived(files ? Math.min(Math.max(prefs.filesWidth, least), width - 2 * MIN) : 0);
 	const right = $derived(
 		Math.round(Math.max(MIN, Math.min(prefs.previewWidth * width, width - left - MIN)))
 	);
 	const other = $derived(ws?.file?.blob ? ws.file : null);
 
-	const toggle = () => (narrow ? (drawer = !drawer) : remember({ files: !prefs.files }));
+	function toggle() {
+		if (narrow) drawer = !drawer;
+		else remember({ files: !files });
+		ws!.finding = false;
+	}
+	function findAll() {
+		ws!.findAll();
+		drawer = narrow;
+	}
+	function found() {
+		ws!.finding = drawer = false;
+		ws!.view?.focus();
+	}
+	function key(e: KeyboardEvent) {
+		const only = mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
+		if (!ws || !only || e.altKey || document.querySelector('[role=dialog], [role=alertdialog]'))
+			return;
+		const letter = e.key.toLowerCase();
+		const field = /^(INPUT|TEXTAREA)$/.test((e.target as HTMLElement).tagName);
+		if (letter === 'f' && e.shiftKey) findAll();
+		else if (letter !== 'z' || e.shiftKey || field || !ws.stepBack()) return;
+		e.preventDefault();
+		e.stopPropagation();
+	}
 
 	/** For the browser tests. */
 	const expose = (w: Workspace) => (el: HTMLElement) => void Object.assign(el, { workspace: w });
 </script>
 
-<svelte:window bind:innerWidth={width} />
+<svelte:window bind:innerWidth={width} onkeydowncapture={key} />
+
+{#snippet side()}
+	{#if finding}
+		<FindAll ws={ws!} close={found} />
+	{:else}
+		<div class="flex h-full flex-col bg-panel">
+			<FileList ws={ws!} />
+			<Outline ws={ws!} gone={() => (drawer = false)} />
+		</div>
+	{/if}
+{/snippet}
 
 {#if ws}
 	{#key ws}
 		<div data-workspace {@attach expose(ws)} class="flex h-dvh min-h-0 flex-col">
-			<TopBar {ws} {narrow} list={files || drawer} toggleList={toggle} {keep} />
+			<TopBar {ws} {narrow} list={files || drawer} toggleList={toggle} {findAll} {keep} />
 			<div class="relative flex min-h-0 flex-1">
 				{#if files}
-					<div class="shrink-0" style="width: {left}px"><FileList {ws} /></div>
+					<div class="shrink-0" style="width: {left}px">{@render side()}</div>
 					<Grip
 						label="Width of the files"
 						side="left"
 						value={left}
-						min={160}
+						min={least}
 						max={Math.min(480, width - right - MIN)}
 						change={(filesWidth) => remember({ filesWidth })}
 					/>
@@ -179,7 +220,9 @@
 						aria-label="Close files"
 						onclick={() => (drawer = false)}
 					></button>
-					<div class="absolute inset-y-0 left-0 z-10 w-60 shadow-panel"><FileList {ws} /></div>
+					<div class={['absolute inset-y-0 left-0 z-10 shadow-panel', finding ? 'w-75' : 'w-60']}>
+						{@render side()}
+					</div>
 				{/if}
 				<main class="flex min-w-0 flex-1 flex-col">
 					<Tabs {ws} list={files || drawer} {toggle} />
@@ -204,5 +247,6 @@
 				{/if}
 			</div>
 		</div>
+		<Sources {ws} />
 	{/key}
 {/if}

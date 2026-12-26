@@ -1,5 +1,6 @@
 // Changes in several files at once: finding and replacing, and what a new name means elsewhere.
 import * as Y from 'yjs';
+import { count } from './count.ts';
 import type { Change } from './core/types.ts';
 import { files, type FileEntry } from './project.ts';
 
@@ -20,7 +21,7 @@ export type Hit = {
 };
 export type Found = { file: FileEntry; hits: Hit[] };
 
-/** More aren't looked for: nobody goes through them one by one. */
+/** More aren't listed: nobody goes through them one by one. */
 export const MOST = 5000;
 
 /** Null: not a regular expression. */
@@ -34,11 +35,11 @@ function pattern({ find, exact, regexp }: Query): RegExp | null {
 }
 
 /** Where it is in the text files, by path. Null if it isn't a regular expression. */
-export function search(all: FileEntry[], query: Query): Found[] | null {
+export function search(all: FileEntry[], query: Query, most = MOST): Found[] | null {
 	const re = pattern(query);
 	if (!re) return null;
 	if (!query.find) return [];
-	let left = MOST;
+	let left = most;
 	const out: Found[] = [];
 	for (const file of all) {
 		const text = file.text?.toString();
@@ -120,16 +121,16 @@ export function write(doc: Y.Doc, changes: Change[]) {
 	}
 }
 
-/** Replaces those that are still there. */
-export function replace(doc: Y.Doc, hits: Hit[], by: string, query: Query) {
+/** What to write to replace those that are still there. */
+export function replacing(doc: Y.Doc, hits: Hit[], by: string, query: Query): Change[] {
 	const now = new Map(files(doc).map((f) => [f.id, f]));
 	const texts = new Map([...now].map(([id, f]) => [id, f.text?.toString() ?? '']));
-	const changes = hits.flatMap((h): Change[] => {
+	return hits.flatMap((h) => {
 		const file = now.get(h.id);
 		if (!file || texts.get(h.id)!.slice(h.from, h.to) !== h.text) return [];
-		const text = replacement(h, by, query);
-		return [{ path: '/' + file.path, from: h.from, to: h.to, text }];
+		return [{ path: '/' + file.path, from: h.from, to: h.to, text: replacement(h, by, query) }];
 	});
-	const undo = undoable(doc, () => write(doc, changes));
-	return { count: changes.length, files: new Set(changes.map((c) => c.path)).size, undo };
 }
+/** "6 places in 3 files" */
+export const placesIn = (all: { path: string }[]) =>
+	`${count(all.length, 'place')} in ${count(new Set(all.map((c) => c.path)).size, 'file')}`;

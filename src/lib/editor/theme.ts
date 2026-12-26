@@ -73,6 +73,19 @@ export const theme = EditorView.theme({
 	},
 	'.cm-problem-warning': { textDecorationColor: 'var(--muted-foreground)' },
 
+	'.cm-misspelt': {
+		textDecoration: 'underline wavy oklch(0.62 0.14 250) 1px',
+		textUnderlineOffset: '4px'
+	},
+	'.cm-found': {
+		background: 'color-mix(in srgb, oklch(0.8 0.15 85) 45%, transparent)',
+		borderRadius: '2px'
+	},
+	'.cm-named': {
+		background: 'color-mix(in srgb, var(--foreground) 12%, transparent)',
+		borderRadius: '3px'
+	},
+
 	'.cm-panels': { background: 'transparent', color: 'inherit' },
 	'.cm-panels-top': { borderBottom: '1px solid var(--border)' },
 	'.cm-searchMatch': {

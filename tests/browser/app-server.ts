@@ -10,8 +10,8 @@ const kept = join(import.meta.dir, '../../bench/.cache/server');
 
 export async function app() {
 	const dir = scratch();
-	// fonts and packages are downloaded once for all runs
-	for (const d of ['fonts', 'packages']) {
+	// fonts, packages and dictionaries are downloaded once for all runs
+	for (const d of ['fonts', 'packages', 'dictionaries']) {
 		mkdirSync(join(kept, d), { recursive: true });
 		symlinkSync(join(kept, d), join(dir, d));
 	}
@@ -129,11 +129,11 @@ export async function run(tests: Test[], only = process.env.ONLY) {
 				clearTimeout(timer!);
 				await context.close();
 			};
-			// three at a time: each has a compiler of its own
+			// three at a time: each has a compiler of its own (LANES=1 on a busy computer)
 			const lane = async () => {
 				for (let t = left.shift(); t; t = left.shift()) await one(t);
 			};
-			await Promise.all([lane(), lane(), lane()]);
+			await Promise.all(Array.from({ length: Number(process.env.LANES ?? 3) }, lane));
 			await browser.close();
 		})
 	);
