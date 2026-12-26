@@ -26,7 +26,7 @@ Commonplace is single-user: whoever passes Authelia can reach mail, calendar and
 - The namespace is one for the whole server: `wolframe`
 - "Release" freezes a package version, for the documents its owner chooses; before that, only people the package is shared with can use it
 
-**Not goals**: public links, accounts or passwords of its own, comments and suggestions, a visual (WYSIWYG) editor, Git sync, an iPad app.
+**Not goals**: public links, accounts or passwords of its own, a visual (WYSIWYG) editor, Git sync, an iPad app. (Comments were on this list until 2026-12-26; they and all that comes after round 5 are in `2026-12-26-roadmap.md`.)
 
 **It has failed if** typing feels slow in a thesis, text is ever lost, or a co-writer can see a document that wasn't shared with them.
 
