@@ -70,6 +70,7 @@ pub struct Core {
     /// Compiles since a page last changed.
     quiet: usize,
     speller: spell::Speller,
+    known: std::sync::Mutex<table::Known>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -145,6 +146,7 @@ impl Core {
             cache_age: CACHE_AGE,
             quiet: 0,
             speller: Default::default(),
+            known: Default::default(),
         }
     }
 

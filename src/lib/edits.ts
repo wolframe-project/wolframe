@@ -34,6 +34,8 @@ function span(a: string, b: string) {
 	while (from < a.length && a[from] === b[from]) from++;
 	let same = 0;
 	while (same < Math.min(a.length, b.length) - from && a.at(-1 - same) === b.at(-1 - same)) same++;
+	if (inside(a, from) || inside(b, from)) from--;
+	if (inside(a, a.length - same) || inside(b, b.length - same)) same--;
 	return { from, to: a.length - same, insert: b.slice(from, b.length - same) };
 }
 /** Two people have changed `base`: nothing that was written gets lost. */

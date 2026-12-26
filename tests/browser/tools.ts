@@ -46,6 +46,11 @@ async function until(page: Page, want: string, path = 'main.typ') {
 	}
 	equal(await text(page, path), want);
 }
+/** … and this somewhere in it. */
+async function holds(page: Page, part: string) {
+	for (let i = 0; i < 100 && !(await text(page)).includes(part); i++) await page.waitForTimeout(50);
+	ok((await text(page)).includes(part), `${part}\n---\n${await text(page)}`);
+}
 const go = (page: Page, from: number, to = from, path = 'main.typ') =>
 	page.evaluate(
 		async ([path, from, to]) => {
@@ -524,6 +529,50 @@ await run([
 		}
 	],
 	[
+		'the table window with the keyboard alone',
+		async (page, app) => {
+			await open(page, app, { 'main.typ': '#table(\n  columns: 2,\n  [a], [b],\n)\n' });
+			await edit(page, '[a]');
+			await field(page, 0, 0).waitFor();
+			const back = async (name: string) => {
+				for (let i = 0; i < 8; i++) {
+					await page.keyboard.press('Shift+Tab');
+					const at = await page.evaluate(() => {
+						const el = document.activeElement;
+						return el?.getAttribute('aria-label') ?? el?.textContent?.trim();
+					});
+					if (at === name) return;
+				}
+				throw new Error(`Shift+Tab doesn’t get to ${name}`);
+			};
+			// from the first cell back to the rows and columns
+			await back('Row 1');
+			await back('Column 2');
+			await page.keyboard.press('Enter');
+			await page
+				.getByRole('dialog', { name: 'Column 2' })
+				.getByRole('button', { name: 'Remove column' })
+				.focus();
+			await page.keyboard.press('Enter');
+			await until(page, '#table(\n  columns: 1,\n  [a],\n)\n');
+			// a new row, and both cells merged
+			await cell(page, 0, 0).waitFor();
+			await win(page).getByRole('button', { name: 'Add a row' }).focus();
+			await page.keyboard.press('Enter');
+			await field(page, 0, 1).waitFor();
+			await page.keyboard.type('new');
+			await until(page, '#table(\n  columns: 1,\n  [a],\n  [new],\n)\n');
+			await toStart(page);
+			await page.keyboard.press('Shift+ArrowUp');
+			await page.waitForFunction(
+				() => document.querySelectorAll('[data-cell][aria-selected=true]').length === 2
+			);
+			await back('Merge');
+			await page.keyboard.press('Enter');
+			await holds(page, 'table.cell(rowspan: 2)[a new]');
+		}
+	],
+	[
 		'two in one table',
 		async (page, app) => {
 			const id = await open(page, app, { 'main.typ': HEAT });
@@ -579,10 +628,30 @@ await run([
 				.click();
 			await cell(page, 0, 3).waitFor({ state: 'detached' });
 			ok(!(await text(page)).includes('Steel'));
+			// what one goes on writing gets into no other cell
+			await page.getByText('isn’t there any more').waitFor();
+			const without = await text(page);
+			await page.keyboard.type('lost');
+			await page.waitForTimeout(400);
+			equal(await text(page), without);
+			equal(await field(page, 0, 3).count(), 0);
 			// one's own undo leaves alone what the other has written
 			await ana.keyboard.press(`${mod}+z`);
 			await cell(page, 0, 3).waitFor();
 			ok((await text(ana)).includes('AAAASteel'));
+			// a row just above the cell one writes in
+			await cell(page, 0, 3).click();
+			await toEnd(page);
+			await page.keyboard.type(' 1');
+			await holds(ana, 'moreZZZZ 1]');
+			await win(ana).getByRole('button', { name: 'Row 4', exact: true }).click();
+			await ana
+				.getByRole('dialog', { name: 'Row 4' })
+				.getByRole('button', { name: 'Insert above' })
+				.click();
+			await field(page, 0, 4).waitFor();
+			await page.keyboard.type(' 2');
+			await holds(ana, '[], [],\n  [AAAASteel one two three and moreZZZZ 1 2]');
 			await ana.context().close();
 		}
 	],

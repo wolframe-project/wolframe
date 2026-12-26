@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use serde::{Deserialize, Serialize};
-use typst::foundations::Value;
+use typst::foundations::{Repr, Value};
 use typst::layout::{GridCell, GridFooter, GridHLine, GridHeader, GridVLine};
 use typst::model::{TableCell, TableFooter, TableHLine, TableHeader, TableVLine};
 use typst::syntax::{LinkedNode, Side, SyntaxKind, SyntaxNode, parse_code};
@@ -27,6 +27,8 @@ pub struct Cell {
     pub code: bool,
     /// Where the text is. None: the row ends before it.
     pub at: Option<(usize, usize)>,
+    /// Where all of the cell is, with its brackets or `table.cell(…)`.
+    pub all: Option<(usize, usize)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -106,8 +108,8 @@ pub enum TableOp {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Edited {
-    /// The new text of the table. The same text: nothing to do.
-    Change(Change),
+    /// In the order of the text, each only what differs; none: nothing to do.
+    Changes(Vec<Change>),
     /// The text isn't complete yet: this sign is open, or another reason ("": it hides the end).
     Half { open: Option<String>, message: String },
     No(No),
@@ -131,15 +133,65 @@ type Edit = (Range<usize>, String);
 #[derive(Default)]
 struct Hints {
     columns: Option<usize>,
-    /// What the functions return that aren't Typst's: `toprule()`.
-    calls: HashMap<String, Kind>,
+    /// What code makes that isn't Typst's, by its text or the name of the function: `toprule()`.
+    made: HashMap<String, Kind>,
+    /// It can't be read at all.
+    no: Option<No>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Kind {
+    /// Content like any other. All calls of such a function are taken to be.
+    Plain,
+    /// `table.cell(…)` of the usual size and without a place.
     Cell,
-    Line,
-    Group,
+    Line(Rule),
+    /// Something else, or nobody knows.
+    Code,
+}
+/// What code has turned out to make, as long as everything around the table is the same: finding out
+/// costs a compile each, and shows nothing while there is an error.
+#[derive(Default)]
+pub(crate) struct Known {
+    path: String,
+    around: u128,
+    made: HashMap<String, Kind>,
+    /// What it was before something around it changed: the best guess while there is an error.
+    before: HashMap<String, Kind>,
+}
+
+/// `hline` or `vline`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Rule {
+    across: bool,
+    /// Before which row (or column).
+    at: Place,
+    /// From which column (or row) to before which.
+    from: Place,
+    to: Place,
+    /// `position: bottom`: behind the row.
+    behind: bool,
+    /// After `(`, and whether nothing is in the parentheses.
+    open: Option<(usize, bool)>,
+}
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Place {
+    Auto,
+    /// Where the number is, if it can be changed there.
+    At(usize, Option<(usize, usize)>),
+    Code,
+}
+impl Place {
+    fn number(self) -> Option<usize> {
+        if let Self::At(n, _) = self { Some(n) } else { None }
+    }
+}
+/// What happens to rows or columns.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Shift {
+    /// This one is new; `after`: it belongs to the one before it.
+    Add(usize, bool),
+    Remove(usize),
 }
 
 /// An argument list: that of the table, its header or its footer.
@@ -163,7 +215,7 @@ struct Item {
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum What {
     Cell(usize),
-    Line,
+    Line(usize),
     /// Which list.
     Group(usize),
 }
@@ -221,8 +273,17 @@ struct Grid<'a> {
     widths: (Form, Vec<String>, Range<usize>),
     aligns: (Form, Vec<String>, Range<usize>),
     placed: bool,
+    /// The lines in the order of the text, and before which row or column each is.
+    rules: Vec<(Rule, usize)>,
 }
 
+/// A line as it should be: somewhere from here to there.
+#[derive(Debug, Clone, Copy)]
+struct Line {
+    at: (usize, usize),
+    from: Option<usize>,
+    to: Option<usize>,
+}
 /// A cell as it should be.
 #[derive(Debug, Clone)]
 struct Want {
@@ -275,7 +336,7 @@ fn inside(text: &str, block: Range<usize>) -> Range<usize> {
 }
 
 /// Reads an argument list; `false` for something that can't be a table's.
-fn list(args: &LinkedNode, table: bool, hints: &Hints, name: &str, lists: &mut Vec<List>, cells: &mut Vec<Cellish>) -> Result<usize, No> {
+fn list(args: &LinkedNode, table: bool, hints: &Hints, name: &str, lists: &mut Vec<List>, cells: &mut Vec<Cellish>, rules: &mut Vec<Rule>) -> Result<usize, No> {
     let me = lists.len();
     lists.push(List::default());
     let mut l = List::default();
@@ -307,15 +368,21 @@ fn list(args: &LinkedNode, table: bool, hints: &Hints, name: &str, lists: &mut V
                 let own = called.strip_prefix("std.").unwrap_or(&called).strip_prefix(name).and_then(|r| r.strip_prefix('.'));
                 match (own, &callee) {
                     (Some("cell"), Some((_, args))) => cells.push(Cellish { list: me, node: wrapped(&n, &called, args)? }),
-                    (Some("hline" | "vline"), _) => what = What::Line,
+                    (Some(kind @ ("hline" | "vline")), Some((_, args))) => {
+                        what = What::Line(rules.len());
+                        rules.push(rule(kind == "hline", args));
+                    }
                     (Some(kind @ ("header" | "footer")), Some((_, args))) if table => {
-                        let group = list(args, false, hints, name, lists, cells)?;
+                        let group = list(args, false, hints, name, lists, cells, rules)?;
                         lists[group].header = kind == "header";
                         what = What::Group(group);
                     }
-                    _ => match hints.calls.get(&called) {
-                        Some(Kind::Line) => what = What::Line,
-                        Some(Kind::Group) => return Err(No::Code),
+                    _ => match hints.made.get(&full(&n)).or_else(|| hints.made.get(&called)) {
+                        Some(Kind::Line(rule)) => {
+                            what = What::Line(rules.len());
+                            rules.push(*rule);
+                        }
+                        Some(Kind::Code) => return Err(No::Code),
                         _ => cells.push(Cellish { list: me, node: plain(&n, block)? }),
                     },
                 }
@@ -326,6 +393,37 @@ fn list(args: &LinkedNode, table: bool, hints: &Hints, name: &str, lists: &mut V
     l.header = lists[me].header;
     lists[me] = l;
     Ok(me)
+}
+fn rule(across: bool, args: &LinkedNode) -> Rule {
+    let mut out = Rule { across, at: Place::Auto, from: Place::Auto, to: Place::Auto, behind: false, open: None };
+    let mut empty = true;
+    for a in args.children() {
+        match a.kind() {
+            SyntaxKind::LeftParen => out.open = Some((a.range().end, true)),
+            SyntaxKind::Named => {
+                empty = false;
+                let Some((key, value)) = pair(&a) else { continue };
+                let text = full(&value);
+                let place = match text.parse() {
+                    Ok(n) => Place::At(n, Some((value.offset(), value.range().end))),
+                    _ if matches!(text.as_str(), "auto" | "none") => Place::Auto,
+                    _ => Place::Code,
+                };
+                match key.as_str() {
+                    "y" if across => out.at = place,
+                    "x" if !across => out.at = place,
+                    "start" => out.from = place,
+                    "end" => out.to = place,
+                    "position" => out.behind = matches!(text.as_str(), "bottom" | "end" | "right"),
+                    _ => {}
+                }
+            }
+            SyntaxKind::RightParen | SyntaxKind::Comma => {}
+            _ => empty &= trivia(&a),
+        }
+    }
+    out.open = out.open.map(|o| (o.0, empty));
+    out
 }
 struct Cellish {
     list: usize,
@@ -436,11 +534,18 @@ impl<'a> Grid<'a> {
         if call.get().diagnosis().errors {
             return Err(No::Error);
         }
+        if let Some(no) = hints.no {
+            return Err(no);
+        }
         let (callee, args) = parts(call).ok_or(No::Error)?;
         let name = full(&callee);
         let name = name.strip_prefix("std.").unwrap_or(&name).to_string();
-        let (mut lists, mut found) = (vec![], vec![]);
-        list(&args, true, hints, &name, &mut lists, &mut found)?;
+        let (mut lists, mut found, mut rules) = (vec![], vec![], vec![]);
+        list(&args, true, hints, &name, &mut lists, &mut found, &mut rules)?;
+        // (a header without cells is a row of its own)
+        if lists[1..].iter().any(|l| !l.items.iter().any(|i| matches!(i.what, What::Cell(_)))) {
+            return Err(No::Other);
+        }
         let named = |key: &str| args.children().filter(|n| n.kind() == SyntaxKind::Named).filter_map(|n| pair(&n)).find(|p| p.0 == key).map(|p| p.1);
         let mut widths = entries(named("columns").as_ref());
         let cols = match (&widths.0, &widths.1[..]) {
@@ -467,7 +572,7 @@ impl<'a> Grid<'a> {
         } else {
             aligns.1 = vec!["auto".into(); cols];
         }
-        let mut grid = Self { text, name, lists, cells: vec![], cols, rows: vec![], widths, aligns, placed: false };
+        let mut grid = Self { text, name, lists, cells: vec![], cols, rows: vec![], widths, aligns, placed: false, rules: rules.into_iter().map(|r| (r, 0)).collect() };
         grid.place(found)?;
         Ok(grid)
     }
@@ -487,20 +592,15 @@ impl<'a> Grid<'a> {
             }
             y
         };
-        // (cells are found in the order of the text, a group in one piece)
+        // (in the order of the text, a group in one piece)
         let mut order: Vec<_> = vec![];
         for item in &self.lists[0].items {
             match item.what {
-                What::Cell(i) => order.push((0, i)),
-                What::Group(g) => order.extend(self.lists[g].items.iter().filter_map(|it| match it.what {
-                    What::Cell(i) => Some((g, i)),
-                    _ => None,
-                })),
-                What::Line => {}
+                What::Group(g) => order.extend(self.lists[g].items.iter().map(|it| (g, it.what))),
+                what => order.push((0, what)),
             }
         }
-        for (g, i) in order {
-            let Cellish { list, node: (mut spot, x, y) } = Cellish { list: found[i].list, node: found[i].node.clone() };
+        for (g, what) in order {
             if g != group {
                 first = if g == 0 { 0 } else { empty_row(&taken, next) };
                 if group != 0 {
@@ -512,6 +612,27 @@ impl<'a> Grid<'a> {
                 }
                 group = g;
             }
+            let i = match what {
+                What::Cell(i) => i,
+                What::Line(r) => {
+                    let across = self.rules[r].0.across;
+                    if across && next % cols == 0 {
+                        // (not in a merged cell as wide as the table)
+                        while taken.get(next..next + cols).is_some_and(|row| row.iter().all(|t| *t)) {
+                            next += cols;
+                        }
+                    }
+                    self.rules[r].1 = match self.rules[r].0.at {
+                        Place::At(n, _) => n,
+                        _ if across => next.checked_sub(1).map_or(0, |last| last / cols + 1),
+                        _ if next > first * cols => (next - 1) % cols + 1,
+                        _ => 0,
+                    };
+                    continue;
+                }
+                What::Group(_) => return Err(No::Error),
+            };
+            let Cellish { list, node: (mut spot, x, y) } = Cellish { list: found[i].list, node: found[i].node.clone() };
             let free = |at: usize| taken.get(at) != Some(&true) && (g != 0 || rows.get(at / cols).copied().flatten().is_none_or(|r| r == 0));
             let at = match (x, y) {
                 (Some(x), Some(y)) => y * cols + x,
@@ -653,15 +774,19 @@ impl<'a> Grid<'a> {
     }
 
     /// The edits that make this shape of the grid. `above`: new rows belong to the one below them.
-    fn emit(&self, new: &Shape, above: bool) -> Res<Vec<Edit>> {
+    fn emit(&self, new: &Shape, above: bool, moves: bool) -> Res<Vec<Edit>> {
         let mut edits: Vec<Edit> = vec![];
         let mut cells = new.cells.clone();
         cells.sort_by_key(|c| (c.y, c.x));
         if self.placed {
             // (in the text they are in another order; only what is in them changes)
-            let changed = cells.iter().filter(|c| c.text.is_some());
-            return Ok(changed.filter_map(|w| Some((self.cells[w.old?].at.clone(), self.write(w)))).collect());
+            for w in cells.iter().filter(|c| c.text.is_some()) {
+                edits.extend(self.rewrite(&self.cells[w.old.ok_or(No::Other)?], &self.write(w)));
+            }
+            return Ok(edits);
         }
+        // (what comes before a cell belongs behind a new one that is put there too)
+        let mut fronts: Vec<Edit> = vec![];
         for (l, list) in self.lists.iter().enumerate() {
             let here: Vec<&Want> = cells.iter().filter(|c| new.rows[c.y] == l).collect();
             let old: Vec<usize> = list.items.iter().filter_map(|i| match i.what {
@@ -671,7 +796,7 @@ impl<'a> Grid<'a> {
             if here.is_empty() && l > 0 {
                 // the group goes as a whole
                 let gone = self.lists[0].items.iter().position(|i| i.what == What::Group(l)).ok_or(No::Other)?;
-                if list.items.iter().any(|i| i.what == What::Line) {
+                if list.items.iter().any(|i| matches!(i.what, What::Line(_))) {
                     return Err(No::Other.into());
                 }
                 self.remove(&self.lists[0], &[gone], &mut edits);
@@ -698,7 +823,9 @@ impl<'a> Grid<'a> {
                     if c.block && !(now.starts_with('[') && parse_code(&now).children().count() == 1) {
                         return Err(Fail::Fold);
                     }
-                    edits.push((c.at.clone(), now));
+                    for e in self.rewrite(c, &now) {
+                        if e.0 == (c.at.start..c.at.start) { fronts.push(e) } else { edits.push(e) }
+                    }
                 }
             }
             // new between them, row by row
@@ -724,6 +851,13 @@ impl<'a> Grid<'a> {
                         let p = here.iter().rev().filter(|w| w.y < y).find(|w| keeps(w)).map(|w| spot(w));
                         let q = here.iter().filter(|w| w.y > y).find(|w| keeps(w)).map(|w| spot(w));
                         let joined = y > 0 && new.rows[y - 1] == l;
+                        // (a row that moves goes to its side of a line)
+                        let between = p.zip(q).map(|(p, q)| p.at.end..q.at.start).filter(|_| moves);
+                        let mut lines = list.items.iter().filter_map(|i| match i.what {
+                            What::Line(r) if self.rules[r].0.across && between.as_ref().is_some_and(|b| b.contains(&i.at.start)) => Some(self.rules[r].1),
+                            _ => None,
+                        }).peekable();
+                        let above = if lines.peek().is_some() { lines.any(|k| k <= y) } else { above };
                         match (p, q) {
                             (Some(p), _) if joined && !(above && q.is_some()) => {
                                 self.after(p.at.end, p.block, &texts, Some(p), &mut edits)?;
@@ -737,7 +871,65 @@ impl<'a> Grid<'a> {
                 }
             }
         }
+        edits.extend(fronts);
         Ok(edits)
+    }
+    /// A cell that stays where it is gets another text: only what differs.
+    fn rewrite(&self, c: &Spot, now: &str) -> Vec<Edit> {
+        let old = &self.text[c.at.clone()];
+        // `[a]` becomes `table.cell(colspan: 2)[a b]`
+        if let Some(i) = now.find('[').filter(|i| *i > 0 && old.starts_with('[') && now.starts_with(&self.name)) {
+            let front = (c.at.start..c.at.start, now[..i].into());
+            return std::iter::once(front).chain(narrow(old, &now[i..], c.at.start)).collect();
+        }
+        narrow(old, now, c.at.start).into_iter().collect()
+    }
+
+    /// What a change of rows or columns does to the lines: edits, and for each where it is then, from
+    /// one place to another.
+    fn shift(&self, rows: Option<Shift>, columns: Option<Shift>) -> Result<(Vec<Edit>, Vec<Line>), No> {
+        let (mut edits, mut wants) = (vec![], vec![]);
+        for (rule, pos) in &self.rules {
+            let (own, other) = if rule.across { (rows, columns) } else { (columns, rows) };
+            let mut set = |place: Place, now: usize| match place {
+                Place::At(n, _) if n == now => Ok(()),
+                Place::At(_, Some((a, b))) => Ok(edits.push((a..b, now.to_string()))),
+                Place::At(..) | Place::Code => Err(No::Code),
+                Place::Auto => Ok(()),
+            };
+            if own.is_some() && rule.at == Place::Code || other.is_some() && [rule.from, rule.to].contains(&Place::Code) {
+                return Err(No::Code);
+            }
+            let k = *pos;
+            let now = match own {
+                None => (k, k),
+                Some(Shift::Add(i, _)) if k < i => (k, k),
+                Some(Shift::Add(i, _)) if k > i || rule.behind => (k + 1, k + 1),
+                // (a new one beside a line: it stays with the other neighbour)
+                Some(Shift::Add(_, after)) if rule.at != Place::Auto => (k + usize::from(after), k + usize::from(after)),
+                Some(Shift::Add(..)) => (k, k + 1),
+                Some(Shift::Remove(i)) if k == i && rule.behind => return Err(No::Other),
+                Some(Shift::Remove(i)) => (k - usize::from(k > i), k - usize::from(k > i)),
+            };
+            if own.is_some() {
+                set(rule.at, now.0)?;
+            }
+            let (from, to) = (rule.from.number(), rule.to.number());
+            let (from, to) = match other {
+                None => (from, to),
+                Some(Shift::Add(i, _)) => (from.map(|s| s + usize::from(s >= i)), to.map(|e| e + usize::from(e > i))),
+                Some(Shift::Remove(i)) => (from.map(|s| s - usize::from(s > i)), to.map(|e| e - usize::from(e > i))),
+            };
+            if to.is_some_and(|e| other.is_some() && e <= from.unwrap_or(0)) {
+                return Err(No::Other);
+            }
+            if other.is_some() {
+                from.map_or(Ok(()), |n| set(rule.from, n))?;
+                to.map_or(Ok(()), |n| set(rule.to, n))?;
+            }
+            wants.push(Line { at: now, from, to });
+        }
+        Ok((edits, wants))
     }
 
     fn join(&self, texts: &[String], block: bool) -> Res<String> {
@@ -927,6 +1119,24 @@ fn comma(text: &str, r: Range<usize>) -> Option<Edit> {
     }
 }
 
+/// `auto`, `2fr`, or lengths, also added up.
+fn is_width(text: &str) -> bool {
+    fn length(n: &LinkedNode) -> bool {
+        let text = full(n);
+        match n.kind() {
+            SyntaxKind::Numeric => !["fr", "deg", "rad"].iter().any(|u| text.ends_with(u)),
+            SyntaxKind::Binary => {
+                let all: Vec<_> = n.children().filter(|c| !trivia(c)).collect();
+                matches!(&all[..], [a, by, b] if matches!(by.kind(), SyntaxKind::Plus | SyntaxKind::Minus) && length(a) && length(b))
+            }
+            _ => false,
+        }
+    }
+    let root = parse_code(text.trim());
+    let all: Vec<_> = LinkedNode::new(&root).children().collect();
+    matches!(&all[..], [one] if one.kind() == SyntaxKind::Auto || length(one) || one.kind() == SyntaxKind::Numeric && full(one).ends_with("fr"))
+}
+
 /// The longest part of these that is in order: they stay where they are.
 fn longest(all: &[Option<usize>]) -> HashSet<usize> {
     let mut ends: Vec<usize> = vec![];
@@ -938,6 +1148,86 @@ fn longest(all: &[Option<usize>]) -> HashSet<usize> {
         if at == ends.len() { ends.push(i) } else { ends[at] = i }
     }
     std::iter::successors(ends.last().copied(), |i| back[*i]).filter_map(|i| all[i]).collect()
+}
+
+/// From one text to another in one edit, without the start and the end that are the same.
+fn narrow(old: &str, new: &str, at: usize) -> Option<Edit> {
+    let same = |a: &mut dyn Iterator<Item = (char, char)>| a.take_while(|(a, b)| a == b).map(|c| c.0.len_utf8()).sum::<usize>();
+    let front = same(&mut old.chars().zip(new.chars()));
+    let end = same(&mut old[front..].chars().rev().zip(new[front..].chars().rev()));
+    (old != new).then(|| (at + front..at + old.len() - end, new[front..new.len() - end].into()))
+}
+/// Edits of a text and then edits of what has come out, as edits of the text.
+fn then(text: &str, mut first: Vec<Edit>, mut second: Vec<Edit>) -> Option<Vec<Edit>> {
+    enum Piece {
+        Old(Range<usize>),
+        New(String),
+    }
+    first.sort_by_key(|e| (e.0.start, e.0.end));
+    second.sort_by_key(|e| (e.0.start, e.0.end));
+    let mut pieces = std::collections::VecDeque::new();
+    let mut at = 0;
+    for (range, new) in first {
+        text.get(at..range.start)?;
+        pieces.push_back(Piece::Old(at..range.start));
+        pieces.push_back(Piece::New(new));
+        at = range.end;
+    }
+    pieces.push_back(Piece::Old(at..text.len()));
+    // takes so many bytes from the front
+    let mut take = |mut n: usize, out: Option<&mut Vec<Piece>>| -> Option<()> {
+        let mut got = vec![];
+        while n > 0 {
+            match pieces.pop_front()? {
+                Piece::Old(r) if r.len() > n => {
+                    pieces.push_front(Piece::Old(r.start + n..r.end));
+                    got.push(Piece::Old(r.start..r.start + n));
+                    n = 0;
+                }
+                Piece::New(s) if s.len() > n => {
+                    pieces.push_front(Piece::New(s[n..].into()));
+                    got.push(Piece::New(s[..n].into()));
+                    n = 0;
+                }
+                p => {
+                    n -= match &p {
+                        Piece::Old(r) => r.len(),
+                        Piece::New(s) => s.len(),
+                    };
+                    got.push(p);
+                }
+            }
+        }
+        if let Some(out) = out {
+            out.extend(got);
+        }
+        Some(())
+    };
+    let mut all = vec![];
+    let mut at = 0;
+    for (range, new) in second {
+        take(range.start.checked_sub(at)?, Some(&mut all))?;
+        take(range.len(), None)?;
+        all.push(Piece::New(new));
+        at = range.end;
+    }
+    all.extend(pieces);
+    let mut edits: Vec<Edit> = vec![];
+    let (mut at, mut new) = (0, String::new());
+    let end = [Piece::Old(text.len()..text.len())];
+    for (i, p) in all.iter().chain(&end).enumerate() {
+        match p {
+            Piece::New(s) => new.push_str(s),
+            Piece::Old(r) if r.is_empty() && i < all.len() => {}
+            Piece::Old(r) => {
+                if r.start > at || !new.is_empty() {
+                    edits.push((at..r.start, std::mem::take(&mut new)));
+                }
+                at = r.end;
+            }
+        }
+    }
+    Some(edits)
 }
 
 /// The text in a range after edits.
@@ -959,7 +1249,7 @@ fn call_in(root: &SyntaxNode) -> Option<LinkedNode<'_>> {
 }
 
 /// `table(…)[a][b]` is `table(…, [a], [b])`, and the same for header and footer.
-fn fold(text: &str, hints: &Hints) -> Res<String> {
+fn fold(text: &str, hints: &Hints) -> Res<Vec<Edit>> {
     let root = parse_code(text);
     let call = call_in(&root).ok_or(No::Error)?;
     let grid = Grid::read(text, &call, hints)?;
@@ -967,28 +1257,40 @@ fn fold(text: &str, hints: &Hints) -> Res<String> {
     for list in &grid.lists {
         let blocks: Vec<_> = list.items.iter().filter(|i| i.block).collect();
         let (Some(first), Some(last)) = (blocks.first(), blocks.last()) else { continue };
-        let texts: Vec<_> = blocks.iter().map(|b| &text[b.at.clone()]).collect();
-        let at = first.at.start..last.at.end;
+        // (they stay where they are, so that whoever writes in one still does)
         match &list.parens {
             Some(p) => {
-                let inner = &text[p.clone()];
-                let end = list.args.last().map_or(p.end, |a| a.end);
-                let sep = if inner.trim().is_empty() { "" } else { ", " };
-                edits.push((end..end, format!("{sep}{}", texts.join(", "))));
-                edits.push((at, String::new()));
+                let end = list.args.last().map_or(p.start, |a| a.end);
+                let between = end..first.at.start;
+                let sep = if list.args.is_empty() { "" } else { ", " };
+                let noted = &text[between.clone()];
+                if noted.contains("//") || noted.contains("/*") {
+                    let texts: Vec<_> = blocks.iter().map(|b| &text[b.at.clone()]).collect();
+                    let end = list.args.last().map_or(p.end, |a| a.end);
+                    edits.push((end..end, format!("{sep}{}", texts.join(", "))));
+                    edits.push((first.at.start..last.at.end, String::new()));
+                    continue;
+                }
+                edits.push((between, sep.into()));
             }
-            None => edits.push((at, format!("({})", texts.join(", ")))),
+            None => edits.push((first.at.start..first.at.start, "(".into())),
         }
+        edits.extend(blocks.windows(2).map(|w| (w[0].at.end..w[1].at.start, ", ".into())));
+        edits.push((last.at.end..last.at.end, ")".into()));
     }
     if edits.is_empty() {
         return Err(No::Other.into());
     }
-    Ok(apply(text, 0..text.len(), edits).ok_or(No::Other)?)
+    Ok(edits)
 }
 
 /// Whether a text can be a cell: `Half` if not.
 fn check(text: &str, code: bool) -> Res<()> {
-    let whole = if code { text.to_string() } else { format!("[{text}]") };
+    check_in("[", text, "]", code)
+}
+/// … with what stays around it.
+fn check_in(before: &str, text: &str, after: &str, code: bool) -> Res<()> {
+    let whole = if code { text.to_string() } else { format!("{before}{text}{after}") };
     let root = parse_code(&whole);
     let (errors, _) = root.errors_and_warnings();
     let nodes: Vec<_> = root.children().filter(|n| !n.kind().is_trivia()).map(|n| n.kind()).collect();
@@ -1057,19 +1359,26 @@ fn move_span(start: &mut usize, len: usize, at: usize, to: usize) -> Res<()> {
 }
 
 /// One change of the text of a table.
-fn step(text: &str, hints: &Hints, op: &TableOp) -> Res<String> {
+fn step(text: &str, hints: &Hints, op: &TableOp) -> Res<Vec<Edit>> {
+    let next = |first: Vec<Edit>| {
+        let now = changed(text, &first)?;
+        Ok(then(text, first, once(&now, hints, op)?).ok_or(No::Other)?)
+    };
     match once(text, hints, op) {
-        Err(Fail::Fold) => once(&fold(text, hints)?, hints, op),
+        Err(Fail::Fold) => next(fold(text, hints)?),
         // The only row of a header or footer that has lines or comments too: they stay.
         Err(Fail::No(No::Other)) => match op {
-            TableOp::RemoveRow { at } => once(&dissolved(text, hints, *at)?, hints, op),
+            TableOp::RemoveRow { at } => next(dissolved(text, hints, *at)?),
             _ => Err(No::Other.into()),
         },
         done => done,
     }
 }
+fn changed(text: &str, edits: &[Edit]) -> Res<String> {
+    Ok(apply(text, 0..text.len(), edits.to_vec()).ok_or(No::Other)?)
+}
 /// Without the header or footer that has only this row.
-fn dissolved(text: &str, hints: &Hints, row: usize) -> Res<String> {
+fn dissolved(text: &str, hints: &Hints, row: usize) -> Res<Vec<Edit>> {
     let root = parse_code(text);
     let call = call_in(&root).ok_or(No::Error)?;
     let grid = Grid::read(text, &call, hints)?;
@@ -1079,7 +1388,7 @@ fn dissolved(text: &str, hints: &Hints, row: usize) -> Res<String> {
     }
     dissolve(&grid, group)
 }
-fn once(text: &str, hints: &Hints, op: &TableOp) -> Res<String> {
+fn once(text: &str, hints: &Hints, op: &TableOp) -> Res<Vec<Edit>> {
     let root = parse_code(text);
     let call = call_in(&root).ok_or(No::Error)?;
     let grid = Grid::read(text, &call, hints)?;
@@ -1094,7 +1403,9 @@ fn once(text: &str, hints: &Hints, op: &TableOp) -> Res<String> {
         let gaps = grid.gaps();
         if !gaps.is_empty() {
             let cells = gaps.into_iter().map(|(x, y)| (x, y, String::new())).collect();
-            return step(&step(text, hints, &TableOp::Write { cells })?, hints, op);
+            let first = step(text, hints, &TableOp::Write { cells })?;
+            let second = step(&changed(text, &first)?, hints, op)?;
+            return Ok(then(text, first, second).ok_or(No::Other)?);
         }
     }
     let (rows, cols) = (grid.rows.len(), grid.cols);
@@ -1118,7 +1429,12 @@ fn once(text: &str, hints: &Hints, op: &TableOp) -> Res<String> {
                         // (Typst takes no numbers: they were meant as text; and a formula can become text)
                         let formula = grid.text[old.body.clone()].starts_with('$');
                         let code = code && !old.number && (!formula || check(written, true).is_ok() && written.starts_with('$'));
-                        check(written, code)?;
+                        if old.code {
+                            check(written, code)?;
+                        } else {
+                            let whole = old.wrap.as_ref().map_or(&old.at, |w| &w.whole);
+                            check_in(&text[whole.start..old.body.start], written, &text[old.body.end..whole.end], false)?;
+                        }
                         if written != &grid.text[old.body.clone()] || code != old.code {
                             new.cells[i].text = Some((written.into(), code));
                         }
@@ -1267,18 +1583,27 @@ fn once(text: &str, hints: &Hints, op: &TableOp) -> Res<String> {
         }
         TableOp::Width { column, to } => {
             in_columns(*column)?;
-            check(to, true)?;
+            if !is_width(to) {
+                return Err(Fail::Half(None, String::new()));
+            }
             widths[*column] = to.trim().into();
             edits.extend(grid.set_widths(widths.clone())?);
         }
         TableOp::Paste { x, y, rows: pasted } => {
             let wide = pasted.iter().map(Vec::len).max().unwrap_or(0);
             let mut now = text.to_string();
+            let mut edits = vec![];
+            let mut add = |now: &mut String, op: TableOp| -> Res<()> {
+                let more = step(now, hints, &op)?;
+                *now = changed(now, &more)?;
+                edits = then(text, std::mem::take(&mut edits), more).ok_or(No::Other)?;
+                Ok(())
+            };
             for i in cols..x + wide {
-                now = step(&now, hints, &TableOp::AddColumn { at: i - 1, after: true })?;
+                add(&mut now, TableOp::AddColumn { at: i - 1, after: true })?;
             }
             for i in rows..y + pasted.len() {
-                now = step(&now, hints, &TableOp::AddRow { at: i.saturating_sub(1), after: true })?;
+                add(&mut now, TableOp::AddRow { at: i.saturating_sub(1), after: true })?;
             }
             // (a merged cell takes what comes to its first place)
             let root = parse_code(&now);
@@ -1287,7 +1612,8 @@ fn once(text: &str, hints: &Hints, op: &TableOp) -> Res<String> {
             let first: HashSet<_> = grid.cells.iter().map(|c| (c.x, c.y)).collect();
             let cells = pasted.iter().enumerate().flat_map(|(j, r)| r.iter().enumerate().map(move |(i, t)| (x + i, y + j, t.clone())));
             let cells = cells.filter(|(x, y, _)| first.contains(&(*x, *y))).collect();
-            return step(&now, hints, &TableOp::Write { cells });
+            add(&mut now.clone(), TableOp::Write { cells })?;
+            return Ok(edits);
         }
     }
     if new.cols != cols || matches!(op, TableOp::MoveColumn { .. }) {
@@ -1298,10 +1624,51 @@ fn once(text: &str, hints: &Hints, op: &TableOp) -> Res<String> {
     if new.cells.iter().any(|c| new.rows[c.y..c.y + c.rows].iter().any(|r| *r != new.rows[c.y])) {
         return Err(No::Header.into());
     }
-    edits.extend(grid.emit(&new, above)?);
-    let done = apply(text, 0..text.len(), edits).ok_or(No::Other)?;
-    // read again: is it what was meant, and all else as it was?
-    let hints = Hints { columns: hints.columns.map(|_| new.cols), calls: hints.calls.clone() };
+    let (rows, columns) = match op {
+        TableOp::AddRow { at, after } if rows > 0 => (Some(Shift::Add(at + usize::from(*after), *after)), None),
+        TableOp::RemoveRow { at } => (Some(Shift::Remove(*at)), None),
+        TableOp::AddColumn { at, after } => (None, Some(Shift::Add(at + usize::from(*after), *after))),
+        TableOp::RemoveColumn { at } => (None, Some(Shift::Remove(*at))),
+        _ => (None, None),
+    };
+    let (more, mut lines) = grid.shift(rows, columns)?;
+    edits.extend(more);
+    // (a line in a merged cell isn't seen)
+    if let Some(m) = match op {
+        TableOp::Merge { x, y, w, h } => Some((*x, *y, *w, *h)),
+        TableOp::Split { x, y } => grid.cells.iter().find(|c| (c.x..c.x + c.cols).contains(x) && (c.y..c.y + c.rows).contains(y)).map(|c| (c.x, c.y, c.cols, c.rows)),
+        _ => None,
+    } {
+        for ((rule, k), line) in grid.rules.iter().zip(&mut lines) {
+            let (from, to) = if rule.across { (m.1, m.1 + m.3) } else { (m.0, m.0 + m.2) };
+            if from < *k && *k < to {
+                line.at = (from, to);
+            }
+        }
+    }
+    edits.extend(grid.emit(&new, above, matches!(op, TableOp::MoveRow { .. }))?);
+    match verify(&grid, &new, &lines, hints, &edits)? {
+        astray if astray.is_empty() => {}
+        // lines that go by the cell before them, which is another one now
+        astray => {
+            for i in astray {
+                let rule = grid.rules[i].0;
+                let (open, empty) = rule.open.filter(|_| rule.at == Place::Auto).ok_or(No::Other)?;
+                let (key, end) = (if rule.across { "y" } else { "x" }, if empty { "" } else { ", " });
+                edits.push((open..open, format!("{key}: {}{end}", lines[i].at.0)));
+            }
+            if !verify(&grid, &new, &lines, hints, &edits)?.is_empty() {
+                return Err(No::Other.into());
+            }
+        }
+    }
+    Ok(edits)
+}
+/// Reads the table again: is it what was meant, and all else as it was? The lines that are somewhere
+/// else.
+fn verify(grid: &Grid, new: &Shape, lines: &[Line], hints: &Hints, edits: &[Edit]) -> Res<Vec<usize>> {
+    let done = changed(grid.text, edits)?;
+    let hints = Hints { columns: hints.columns.map(|_| new.cols), made: hints.made.clone(), no: None };
     let root = parse_code(&done);
     let call = call_in(&root).filter(|c| c.range() == (0..done.len())).ok_or(No::Other)?;
     let now = Grid::read(&done, &call, &hints).map_err(|_| No::Other)?;
@@ -1313,10 +1680,15 @@ fn once(text: &str, hints: &Hints, op: &TableOp) -> Res<String> {
     };
     let heads = |g: &Grid, rows: &[usize]| rows.iter().map(|r| (*r > 0, g.lists[*r].header)).collect::<Vec<_>>();
     let same = now.cols == new.cols
-        && seen(&grid, &new.cells) == seen(&now, &now.shape().cells)
-        && heads(&grid, &new.rows) == heads(&now, &now.rows)
-        && rest(&grid, text) == rest(&now, &done);
-    if same { Ok(done) } else { Err(No::Other.into()) }
+        && seen(grid, &new.cells) == seen(&now, &now.shape().cells)
+        && heads(grid, &new.rows) == heads(&now, &now.rows)
+        && now.rules.len() == lines.len()
+        && now.rules.iter().zip(lines).all(|((r, _), l)| (r.from.number(), r.to.number()) == (l.from, l.to))
+        && rest(grid, grid.text) == rest(&now, &done);
+    if !same {
+        return Err(No::Other.into());
+    }
+    Ok(now.rules.iter().zip(lines).enumerate().filter(|(_, ((_, at), l))| *at < l.at.0 || *at > l.at.1).map(|(i, _)| i).collect())
 }
 
 /// What a change of cells must leave alone: lines, comments and the other arguments.
@@ -1325,7 +1697,18 @@ fn rest(grid: &Grid, text: &str) -> Vec<String> {
     for list in &grid.lists {
         let named = list.named.iter().filter(|n| !matches!(n.0.as_str(), "columns" | "align"));
         out.extend(named.map(|n| format!("{}: {}", n.0, &text[n.1.clone()])));
-        out.extend(list.items.iter().filter(|i| i.what == What::Line).map(|i| text[i.at.clone()].into()));
+        // (without the numbers, which move along)
+        out.extend(list.items.iter().filter_map(|i| {
+            let What::Line(r) = i.what else { return None };
+            let rule = &grid.rules[r].0;
+            let places = [rule.at, rule.from, rule.to].into_iter();
+            let mut numbers: Vec<Edit> = places.filter_map(|p| if let Place::At(_, Some((a, b))) = p { Some((a..b, "0".into())) } else { None }).collect();
+            if let (Some((open, empty)), Place::Auto) = (rule.open, rule.at) {
+                let key = if rule.across { "y" } else { "x" };
+                numbers.push((open..open, format!("{key}: 0{}", if empty { "" } else { ", " })));
+            }
+            apply(text, i.at.clone(), numbers)
+        }));
     }
     let root = parse_code(text);
     let cells: Vec<_> = grid.cells.iter().map(|c| c.at.clone()).collect();
@@ -1340,11 +1723,10 @@ fn rest(grid: &Grid, text: &str) -> Vec<String> {
 }
 
 /// The first row becomes `table.header(…)`, or is taken out of it.
-fn header(grid: &Grid, on: bool) -> Res<String> {
-    let text = grid.text;
+fn header(grid: &Grid, on: bool) -> Res<Vec<Edit>> {
     let first = *grid.rows.first().ok_or(No::Other)?;
     if on == (first > 0) {
-        return Ok(text.into());
+        return Ok(vec![]);
     }
     if on {
         let mut rows = 1;
@@ -1363,8 +1745,7 @@ fn header(grid: &Grid, on: bool) -> Res<String> {
         if named {
             return Err(No::Other.into());
         }
-        let inner = format!("{}.header({})", grid.name, &text[at.clone()]);
-        return Ok(apply(text, 0..text.len(), vec![(at, inner)]).ok_or(No::Other)?);
+        return Ok(vec![(at.start..at.start, format!("{}.header(", grid.name)), (at.end..at.end, ")".into())]);
     }
     if !grid.lists[first].header {
         return Err(No::Header.into());
@@ -1372,27 +1753,31 @@ fn header(grid: &Grid, on: bool) -> Res<String> {
     dissolve(grid, first)
 }
 /// What is in a header or footer, without it.
-fn dissolve(grid: &Grid, group: usize) -> Res<String> {
+fn dissolve(grid: &Grid, group: usize) -> Res<Vec<Edit>> {
     let text = grid.text;
     let list = &grid.lists[group];
     let item = grid.lists[0].items.iter().find(|i| i.what == What::Group(group)).ok_or(No::Other)?;
     let (blocks, others): (Vec<_>, Vec<_>) = list.items.iter().partition(|i| i.block);
-    let mut texts: Vec<String> = vec![];
+    // what stays, in one piece each
+    let mut kept: Vec<Range<usize>> = vec![];
     if let (Some(a), Some(b)) = (others.first(), others.last()) {
         let named = list.args.iter().any(|r| r.start > a.at.start && r.end < b.at.end && !list.items.iter().any(|i| i.at == *r));
         if named {
             return Err(No::Other.into());
         }
-        texts.push(text[a.at.start..b.at.end].into());
+        kept.push(a.at.start..b.at.end);
     }
-    texts.extend(blocks.iter().map(|b| text[b.at.clone()].into()));
-    let done = apply(text, 0..text.len(), vec![(item.at.clone(), texts.join(", "))]).ok_or(No::Other)?;
+    kept.extend(blocks.iter().map(|b| b.at.clone()));
+    let (Some(a), Some(b)) = (kept.first(), kept.last()) else { return Err(No::Other.into()) };
+    let mut edits = vec![(item.at.start..a.start, String::new()), (b.end..item.at.end, String::new())];
+    edits.extend(kept.windows(2).map(|w| (w[0].end..w[1].start, ", ".into())));
+    let done = changed(text, &edits)?;
     let comments = |t: &str| {
         let mut n = 0;
         walk(&LinkedNode::new(&parse_code(t)), &mut |c| n += usize::from(comment(c)));
         n
     };
-    if comments(&done) == comments(text) { Ok(done) } else { Err(No::Other.into()) }
+    if comments(&done) == comments(text) { Ok(edits) } else { Err(No::Other.into()) }
 }
 
 /// The cells in copied Typst: a whole table, or `[a], [b],` with each row on a line.
@@ -1433,6 +1818,34 @@ pub fn copied_cells(text: &str) -> Option<Vec<Vec<String>>> {
     (rows.iter().map(Vec::len).sum::<usize>() > 1).then_some(rows)
 }
 
+/// What a value is in a table.
+fn kind_of(v: &Value) -> Kind {
+    let c = match v {
+        Value::Content(c) => c,
+        Value::Array(_) | Value::Args(_) | Value::Dict(_) | Value::Func(_) => return Kind::Code,
+        _ => return Kind::Plain,
+    };
+    let get = |key| c.get_by_name(key).ok().filter(|v| !matches!(v, Value::Auto | Value::None));
+    let place = |key| match get(key) {
+        None => Place::Auto,
+        Some(Value::Int(n)) => usize::try_from(n).map_or(Place::Code, |n| Place::At(n, None)),
+        _ => Place::Code,
+    };
+    let across = c.is::<TableHLine>() || c.is::<GridHLine>();
+    if across || c.is::<TableVLine>() || c.is::<GridVLine>() {
+        let behind = get("position").is_some_and(|v| matches!(&*v.repr(), "bottom" | "end" | "right"));
+        let at = place(if across { "y" } else { "x" });
+        let from = Some(place("start")).filter(|p| p.number() != Some(0)).unwrap_or(Place::Auto);
+        return Kind::Line(Rule { across, at, from, to: place("end"), behind, open: None });
+    }
+    if c.is::<TableCell>() || c.is::<GridCell>() {
+        let one = |key| get(key).is_none_or(|v| matches!(v, Value::Int(1)));
+        return if one("colspan") && one("rowspan") && get("x").is_none() && get("y").is_none() { Kind::Cell } else { Kind::Code };
+    }
+    let group = c.is::<TableHeader>() || c.is::<TableFooter>() || c.is::<GridHeader>() || c.is::<GridFooter>();
+    if group { Kind::Code } else { Kind::Plain }
+}
+
 impl Core {
     /// The table or grid around a place, its text and what is only known from the document.
     fn table_at(&self, path: &str, pos: usize) -> Option<(crate::File, Range<usize>, String, Hints)> {
@@ -1451,9 +1864,13 @@ impl Core {
         };
         let mut hints = Hints::default();
         if let Some((_, args)) = parts(&call) {
-            self.hint(&args, &mut hints, &full(&call.children().next()?));
+            let name = full(&call.children().next()?);
+            let name = name.strip_prefix("std.").unwrap_or(&name);
+            hints.made = self.made(path, &args, name, &call.range());
             let lists = args.children().filter(|c| c.kind() == SyntaxKind::Named).filter_map(|n| pair(&n));
             match lists.into_iter().find(|p| p.0 == "columns") {
+                // (whether that rule holds here, nobody can tell from the text)
+                None if self.set_somewhere(name) => hints.no = Some(No::Code),
                 Some((_, value)) if entries(Some(&value)).0 == Form::Code => {
                     hints.columns = analyze_expr(self, &value).into_iter().next().and_then(|(v, _)| match v {
                         Value::Int(n) => usize::try_from(n).ok(),
@@ -1469,42 +1886,112 @@ impl Core {
         Some((crate::File::Typst(source.clone()), call.range(), text, hints))
     }
 
-    /// What functions of the document or a package put into the table. One call of each is enough.
-    fn hint(&self, args: &LinkedNode, hints: &mut Hints, name: &str) {
-        let mut own = None;
-        for n in args.children().filter(|n| matches!(n.kind(), SyntaxKind::FuncCall | SyntaxKind::Ident)) {
-            let callee = n.children().next().map_or_else(|| full(&n), |c| full(&c));
-            if matches!(callee.strip_prefix(name), Some(".header" | ".footer")) {
-                if let Some((_, args)) = parts(&n) {
-                    self.hint(&args, hints, name);
+    /// What the code in a table makes, if it isn't Typst's own: cells, lines or something else.
+    fn made(&self, path: &str, args: &LinkedNode, name: &str, call: &Range<usize>) -> HashMap<String, Kind> {
+        fn all<'a>(args: &LinkedNode<'a>, name: &str, out: &mut Vec<(LinkedNode<'a>, Option<String>)>) {
+            for n in args.children() {
+                match n.kind() {
+                    SyntaxKind::FuncCall => {
+                        let callee = full(&n.children().next().expect("a call has a name"));
+                        let own = callee.strip_prefix("std.").unwrap_or(&callee).strip_prefix(name).is_some_and(|r| r.starts_with('.'));
+                        match parts(&n) {
+                            Some((_, args)) if own && (callee.ends_with(".header") || callee.ends_with(".footer")) => all(&args, name, out),
+                            _ if own => {}
+                            _ => out.push((n, Some(callee))),
+                        }
+                    }
+                    SyntaxKind::Ident | SyntaxKind::FieldAccess | SyntaxKind::Conditional | SyntaxKind::ForLoop
+                    | SyntaxKind::WhileLoop | SyntaxKind::CodeBlock | SyntaxKind::Parenthesized => out.push((n, None)),
+                    _ => {}
                 }
             }
-            let known = callee.starts_with(&format!("{name}.")) || hints.calls.contains_key(&callee) || hints.calls.len() > 8;
-            if known {
+        }
+        let mut found = vec![];
+        all(args, name, &mut found);
+        if found.is_empty() {
+            return HashMap::new();
+        }
+        // all of the document but this table
+        let mut around = 0u128;
+        for (id, file) in &self.files {
+            let crate::File::Typst(source) = file else { continue };
+            let text = source.text();
+            let own = crate::file_id(path).is_ok_and(|own| own == *id);
+            let text = if own { (&text[..call.start], &text[call.end..]) } else { (text, "") };
+            around = around.wrapping_add(typst::utils::hash128(&(id, text)));
+        }
+        let mut root = args.clone();
+        while let Some(up) = root.parent() {
+            root = up.clone();
+        }
+        let bound = self.bound_in(&root);
+        let mut known = self.known.lock().expect("nobody panics with it");
+        if known.path != path || known.around != around {
+            let mut before = if known.path == path { std::mem::take(&mut known.before) } else { HashMap::new() };
+            before.extend(std::mem::take(&mut known.made));
+            if known.path != path || before.len() > 10_000 {
+                before.clear();
+            }
+            *known = Known { path: path.into(), around, made: HashMap::new(), before };
+        }
+        let mut out = HashMap::new();
+        let mut left = 40; // each costs a compile
+        for (n, callee) in found {
+            let key = full(&n);
+            let short = callee.clone().unwrap_or_else(|| key.clone());
+            if out.contains_key(&key) || out.get(&short) == Some(&Kind::Plain) {
                 continue;
             }
             // Typst's own functions make none of these
-            if self.library.global.scope().get(&callee).is_some() {
-                let mut root = args.clone();
-                while let Some(up) = root.parent() {
-                    root = up.clone();
-                }
-                if !own.get_or_insert_with(|| self.bound_in(&root)).contains(&callee) {
-                    continue;
+            let first = short.split('.').next().unwrap_or_default();
+            if self.library.global.scope().get(first).is_some() && !bound.contains(first) {
+                continue;
+            }
+            let have = |made: &HashMap<String, Kind>| {
+                made.get(&key).copied().or_else(|| made.get(&short).copied().filter(|k| *k == Kind::Plain))
+            };
+            let mut kind = have(&known.made);
+            if kind.is_none() && left > 0 {
+                left -= 1;
+                let mut all = analyze_expr(self, &n).into_iter().map(|(v, _)| kind_of(&v));
+                kind = all.next().map(|k| if all.all(|o| o == k) { k } else { Kind::Code });
+                // (a function that makes cells or lines may make others with other arguments)
+                if let Some(k) = kind {
+                    known.made.insert(if k == Kind::Plain { short.clone() } else { key.clone() }, k);
+                    if k == Kind::Cell {
+                        known.made.insert(short.clone(), k);
+                    }
                 }
             }
-            let kind = analyze_expr(self, &n).into_iter().next().map_or(Kind::Cell, |(v, _)| match v {
-                Value::Content(c) if c.is::<TableHLine>() || c.is::<TableVLine>() || c.is::<GridHLine>() || c.is::<GridVLine>() => Kind::Line,
-                Value::Content(c) if c.is::<TableHeader>() || c.is::<TableFooter>() || c.is::<GridHeader>() || c.is::<GridFooter>() => Kind::Group,
-                Value::Content(c) if c.is::<TableCell>() || c.is::<GridCell>() => {
-                    let one = |key| c.get_by_name(key).ok().is_none_or(|v| matches!(v, Value::Int(1)));
-                    let free = |key| c.get_by_name(key).ok().is_none_or(|v| v == Value::Auto);
-                    if one("colspan") && one("rowspan") && free("x") && free("y") { Kind::Cell } else { Kind::Group }
-                }
-                _ => Kind::Cell,
-            });
-            hints.calls.insert(callee, kind);
+            // (one that has made cells so far, just being written)
+            let guess = || {
+                let cell = [&known.made, &known.before].iter().any(|m| m.get(&short) == Some(&Kind::Cell));
+                have(&known.before).or(cell.then_some(Kind::Cell))
+            };
+            let kind = kind.or_else(guess).unwrap_or(Kind::Code);
+            out.insert(if kind == Kind::Plain { short } else { key }, kind);
         }
+        out
+    }
+    /// Whether a rule sets the columns of tables somewhere in the document.
+    fn set_somewhere(&self, name: &str) -> bool {
+        self.files.values().any(|f| {
+            let crate::File::Typst(source) = f else { return false };
+            if !source.text().contains("columns") {
+                return false;
+            }
+            let mut found = false;
+            walk(&LinkedNode::new(source.root()), &mut |n| {
+                if n.kind() != SyntaxKind::SetRule {
+                    return;
+                }
+                let target = n.children().find(|c| matches!(c.kind(), SyntaxKind::Ident | SyntaxKind::FieldAccess)).map(|c| full(&c));
+                let args = n.children().find(|c| c.kind() == SyntaxKind::Args);
+                found |= target.is_some_and(|t| t.strip_prefix("std.").unwrap_or(&t) == name)
+                    && args.is_some_and(|a| a.children().filter(|a| a.kind() == SyntaxKind::Named).filter_map(|a| pair(&a)).any(|p| p.0 == "columns"));
+            });
+            found
+        })
     }
 
     /// The innermost table around a place. None: there is none.
@@ -1520,9 +2007,10 @@ impl Core {
         let mut cells = vec![];
         for c in &grid.cells {
             let at = Some((place(c.body.start)?, place(c.body.end)?));
-            cells.push(Cell { x: c.x, y: c.y, colspan: c.cols, rowspan: c.rows, text: text[c.body.clone()].into(), code: c.code, at });
+            let all = Some((place(c.at.start)?, place(c.at.end)?));
+            cells.push(Cell { x: c.x, y: c.y, colspan: c.cols, rowspan: c.rows, text: text[c.body.clone()].into(), code: c.code, at, all });
         }
-        let none = |(x, y)| Cell { x, y, colspan: 1, rowspan: 1, text: String::new(), code: false, at: None };
+        let none = |(x, y)| Cell { x, y, colspan: 1, rowspan: 1, text: String::new(), code: false, at: None, all: None };
         cells.extend(grid.gaps().into_iter().map(none));
         cells.sort_by_key(|c| (c.y, c.x));
         let code = |form: &Form| (*form == Form::Code).then_some(No::Code);
@@ -1546,12 +2034,24 @@ impl Core {
         let (file, range, text, hints) = self.table_at(path, pos)?;
         let lines = file.lines()?;
         Some(match step(&text, &hints, op) {
-            Ok(now) => Edited::Change(Change {
-                path: path.into(),
-                from: lines.byte_to_utf16(range.start)?,
-                to: lines.byte_to_utf16(range.end)?,
-                text: now,
-            }),
+            Ok(mut edits) => {
+                edits.sort_by_key(|e| (e.0.start, e.0.end));
+                // (several at the same place are one)
+                let mut all: Vec<Edit> = vec![];
+                for (r, new) in edits.into_iter().filter(|e| !e.0.is_empty() || !e.1.is_empty()) {
+                    match all.last_mut() {
+                        Some(last) if last.0.end == r.start => {
+                            last.0.end = r.end;
+                            last.1.push_str(&new);
+                        }
+                        _ => all.push((r, new)),
+                    }
+                }
+                let place = |at: usize| lines.byte_to_utf16(range.start + at);
+                let all = all.into_iter().filter(|(r, new)| text[r.clone()] != *new);
+                let change = |(r, text): Edit| Some(Change { path: path.into(), from: place(r.start)?, to: place(r.end)?, text });
+                Edited::Changes(all.map(change).collect::<Option<_>>()?)
+            }
             Err(Fail::Half(open, message)) => Edited::Half { open, message },
             Err(Fail::No(no)) => Edited::No(no),
             Err(Fail::Fold) => Edited::No(No::Other),

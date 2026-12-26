@@ -105,7 +105,7 @@
 	$effect(() => {
 		const { to } = t.caret;
 		if (!grid || !area) return;
-		if (t.several) return grid.focus({ preventScroll: true });
+		if (t.several || t.away) return grid.focus({ preventScroll: true });
 		untrack(() => {
 			if (cell) elementOf(cell)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 			area!.focus({ preventScroll: true });
@@ -164,11 +164,16 @@
 		const only = mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
 		const letter = e.key.toLowerCase();
 		const step = STEPS[e.key];
-		const field = !t.several;
+		const field = !t.several && !t.away;
 		if (only && !e.altKey && (letter === 'z' || (letter === 'y' && !mac)))
 			t.undo(letter === 'y' || e.shiftKey);
 		else if (only || e.altKey || e.ctrlKey || e.metaKey) return;
+		// (rows, columns and "+" are buttons in the grid)
+		else if ((e.target as HTMLElement).closest('button')) return;
 		else if (e.key === 'Tab') {
+			// (back from the first cell, or with several selected: to the buttons above)
+			const { cells } = t.table;
+			if (e.shiftKey && (t.several || cells[0] === t.cell)) return;
 			t.select(t.at);
 			t.next(e.shiftKey);
 		} else if (e.key === 'Enter' && !e.shiftKey) {
@@ -185,6 +190,8 @@
 			if (field && area!.selectionStart !== area!.selectionEnd) return;
 			const caret = step[0] > 0 ? 'start' : 'end';
 			if (!t.go(...step, caret) && !field) t.select(t.at);
+		} else if (t.away && (e.key.length === 1 || e.key === 'Delete' || e.key === 'Backspace')) {
+			// (it was meant for a cell that is gone)
 		} else if (!field && (e.key === 'Delete' || e.key === 'Backspace')) t.clear();
 		else if (!field && e.key.length === 1) {
 			// goes on in the first of them
@@ -205,6 +212,7 @@
 		if (cut) t.clear();
 	}
 	function paste(e: ClipboardEvent) {
+		if (t.away) return e.preventDefault();
 		const text = e.clipboardData?.getData('text/plain') ?? '';
 		const rows = copied(e.clipboardData?.getData('text/html') ?? '', text);
 		if (rows) {
@@ -505,7 +513,7 @@
 						c.y < table.header && 'header',
 						c.code && 'code',
 						inBox.has(c) && 'chosen',
-						c === cell && 'at',
+						c === cell && !t.away && 'at',
 						d?.half && 'half',
 						who && 'other'
 					]}
@@ -560,7 +568,7 @@
 					cell && cell.y < table.header && 'header',
 					cell?.code && 'code'
 				]}
-				hidden={t.several || !cell}
+				hidden={t.several || t.away || !cell}
 			>
 				<textarea
 					bind:this={area}

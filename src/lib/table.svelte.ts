@@ -5,7 +5,7 @@ import { toast } from 'svelte-sonner';
 import * as Y from 'yjs';
 import type { Compiler } from './core/client.svelte.ts';
 import type { Cell, Change, Edited, No, Table, TableOp } from './core/types.ts';
-import { edits, merge } from './edits.ts';
+import { merge } from './edits.ts';
 import type { FileEntry } from './project.ts';
 import type { Workspace } from './workspace.svelte.ts';
 
@@ -22,8 +22,10 @@ export const WHY: Record<No, string> = {
 
 export type Point = { x: number; y: number };
 export type Box = Point & { w: number; h: number };
-/** A cell in the shared text: its bracket, and its first letter (or the bracket that closes it). */
-type Mark = { bracket: Y.RelativePosition | null; first: Y.RelativePosition };
+/** A cell in the shared text: letters of it, at best its bracket. As long as one of them is there, it
+ *  is the same cell. */
+type Mark = Y.RelativePosition[];
+type Delta = { retain?: number; insert?: unknown; delete?: number }[];
 /** What was written in a cell and isn't in the document, or not like that. */
 export type Draft = Point & {
 	id: number;
@@ -71,6 +73,8 @@ export class TableEditing {
 	drafts = $state.raw<Draft[]>([]);
 	/** It can't be read just now: somebody is changing it in the text. */
 	trouble = $state.raw<No | null>(null);
+	/** The cell one was in is gone: until another is chosen, letters go nowhere. */
+	away = $state(false);
 	/** Its line in the file. */
 	line = $state(0);
 	/** Where the cursor of the cell should go; a new object each time. */
@@ -83,6 +87,10 @@ export class TableEditing {
 	#marks: { at: Mark | null; to: Mark | null } = { at: null, to: null };
 	/** The version of the text `table` belongs to. */
 	#read = -1;
+	/** What has changed in the text since. */
+	#since: Delta[] = [];
+	/** The version after one's own undo: then nobody has to be told what is gone. */
+	#undone = -1;
 	#after: (After & { version: number }) | null = null;
 	#queue: Promise<unknown> = Promise.resolve();
 	#writing = false;
@@ -166,7 +174,8 @@ export class TableEditing {
 
 	// ---- keeping up with the text ----
 
-	#changed = () => {
+	#changed = (e: Y.YTextEvent) => {
+		this.#since.push(e.changes.delta as Delta);
 		if (this.#own || this.#closed) return;
 		this.#soon();
 	};
@@ -210,21 +219,48 @@ export class TableEditing {
 		return null;
 	}
 
+	/** Where a letter of the table that was read is by now; null: it is gone. */
+	#now(i: number): number | null {
+		for (const delta of this.#since) {
+			let at = 0;
+			for (const { retain, insert, delete: gone } of delta) {
+				if (retain !== undefined) at += retain;
+				if (at > i) break;
+				if (typeof insert === 'string') {
+					at += insert.length;
+					i += insert.length;
+				} else if (gone !== undefined) {
+					if (i < at + gone) return null;
+					i -= gone;
+				}
+			}
+		}
+		return i;
+	}
 	#mark(p: Point): Mark | null {
 		const c = this.cellAt(p);
 		if (!c?.at) return null;
-		const rel = (at: number, side: number) =>
-			Y.createRelativePositionFromTypeIndex(this.text, at, side);
-		return { bracket: c.code ? null : rel(c.at[0], -1), first: rel(c.at[0], 0) };
+		const [from, to] = c.at;
+		const letters = c.code ? [from, to - 1] : [from - 1, from, to];
+		return letters.flatMap((i) => {
+			const now = this.#now(i);
+			return now === null ? [] : Y.createRelativePositionFromTypeIndex(this.text, now, 0);
+		});
 	}
 	/** Where the cell is by now; null: it isn't there any more. */
 	#find(mark: Mark | null, table: Table): Point | null {
 		if (!mark) return null;
-		const p = [mark.bracket, mark.first].find((p) => p && alive(this.#doc, p));
+		const p = mark.find((p) => alive(this.#doc, p));
 		if (!p) return null;
 		const at = Y.createAbsolutePositionFromRelativePosition(p, this.#doc)?.index ?? -1;
-		const c = table.cells.find((c) => c.at && c.at[0] <= at && at <= c.at[1]);
+		const c = table.cells.find((c) => c.all && c.all[0] <= at && at < c.all[1]);
 		return c ? { x: c.x, y: c.y } : null;
+	}
+	/** Somebody has moved its row or column: it is the only one with this text, before and now. */
+	#moved(text: string | undefined, table: Table): Point | null {
+		if (!text || !table.cells.length) return null;
+		const [now, old] = [table, this.table].map((t) => t.cells.filter((c) => c.text === text));
+		return now.length === 1 && old.length === 1 ? { x: now[0].x, y: now[0].y } : null;
 	}
 	#adopt(table: Table, version: number) {
 		// (nothing of anybody else since our change: then it says best where everything is)
@@ -239,15 +275,30 @@ export class TableEditing {
 			return c ? { x: c.x, y: c.y } : { x: 0, y: 0 };
 		};
 		const single = same(this.at, this.to);
-		const at = inside(
-			after ? (after.at ?? this.at) : (this.#find(this.#marks.at, table) ?? this.at)
-		);
+		const mark = after ? null : this.#marks.at;
+		const found =
+			mark && (this.#find(mark, table) ?? this.#moved(this.cellAt(this.at)?.text, table));
+		if (mark && !found && !this.away && this.#undone !== version) {
+			this.away = true;
+			if (!this.draftOf(this.at)) this.#lost(this.cellAt(this.at)?.text ?? '');
+		} else if (after?.at) {
+			// (and the cursor goes there, from the button that was pressed)
+			this.away = false;
+			this.caret = { to: 'end' };
+		}
+		const at = inside(after ? (after.at ?? this.at) : (found ?? this.at));
 		const to = after
 			? (after.to ?? after.at ?? this.to)
 			: (this.#find(this.#marks.to, table) ?? this.to);
 
 		const drafts = this.drafts.flatMap((d): Draft[] => {
-			const p = after ? (after.map ? after.map(d) : d) : d.mark ? this.#find(d.mark, table) : d;
+			const p = after
+				? after.map
+					? after.map(d)
+					: d
+				: d.mark
+					? (this.#find(d.mark, table) ?? this.#moved(d.base, table))
+					: d;
 			const c = p && this.cellAt(p, table);
 			if (!c) {
 				this.#lost(d.text);
@@ -264,6 +315,7 @@ export class TableEditing {
 			return done ? [] : [{ ...d, x: c.x, y: c.y, text, base, tried }];
 		});
 		this.table = table;
+		this.#since = [];
 		this.at = at;
 		this.to = single && !after?.to ? at : inside(to);
 		this.line = this.text.toString().slice(0, table.from).split('\n').length;
@@ -271,7 +323,7 @@ export class TableEditing {
 		this.drafts = drafts.map((d) => ({ ...d, mark: this.#mark(d) }));
 	}
 	#lost(text: string) {
-		if (!text.trim()) return;
+		if (!text.trim()) return void toast('The cell you were in isn’t there any more');
 		toast(
 			`The cell with “${text.length > 40 ? `${text.slice(0, 40)}…` : text}” isn’t there any more`,
 			{
@@ -281,14 +333,14 @@ export class TableEditing {
 		);
 	}
 
-	/** Puts it into the text, only what differs. */
-	#put({ from, to, text }: Change, after: After = {}) {
+	/** Puts it into the text, just as the compiler says: compared again, a new row could get the
+	 *  brackets of the one somebody writes in. */
+	#put(all: Change[], after: After = {}) {
 		const view = this.ws.view!;
-		const old = this.text.toString();
-		const changes = edits(old.slice(from, to), text, from);
+		const changes = all.map(({ from, to, text }) => ({ from, to, insert: text }));
 		this.#own = true;
 		try {
-			if (this.ws.file?.text === this.text && view.state.doc.toString() === old)
+			if (this.ws.file?.text === this.text && view.state.doc.toString() === this.text.toString())
 				view.dispatch({ changes, userEvent: 'input.table' });
 			// (another file was opened: this was still on its way)
 			else
@@ -322,7 +374,7 @@ export class TableEditing {
 	/** This is in the cell now. */
 	type(text: string) {
 		const c = this.cell;
-		if (!c) return;
+		if (!c || this.away) return;
 		const old = this.draftOf(c);
 		const draft: Draft = {
 			id: old?.id ?? ++this.#ids,
@@ -369,9 +421,9 @@ export class TableEditing {
 			const { r } = done;
 			const change = (to: Partial<Draft>) =>
 				(this.drafts = this.drafts.map((d) => (d.id === id ? { ...d, ...to } : d)));
-			if ('change' in r) {
+			if ('changes' in r) {
 				change({ base: sent, tried: sent, half: null });
-				this.#put(r.change);
+				this.#put(r.changes);
 				await this.#fresh();
 			} else change({ tried: sent, half: 'half' in r ? halfOf(r.half) : WHY[r.no] });
 		}
@@ -389,7 +441,7 @@ export class TableEditing {
 			if ('no' in r) return WHY[r.no];
 			if ('half' in r) return halfOf(r.half);
 			this.#undo.stopCapturing();
-			this.#put(r.change, made);
+			this.#put(r.changes, made);
 			this.#undo.stopCapturing();
 			await this.#fresh();
 			return null;
@@ -432,6 +484,8 @@ export class TableEditing {
 				};
 			})
 		);
+	/** A merged cell stays when one of its rows goes. */
+	#long = (p: Point, way: 'rowspan' | 'colspan') => (this.cellAt(p)?.[way] ?? 1) > 1;
 	removeRow = (lane: Lane) =>
 		this.#say(
 			this.do(() => {
@@ -440,7 +494,8 @@ export class TableEditing {
 				return {
 					op: { do: 'removeRow', at: y },
 					at: { x: this.at.x, y },
-					map: (p) => (p.y === y ? null : p.y > y ? { x: p.x, y: p.y - 1 } : p)
+					map: (p) =>
+						p.y > y ? { x: p.x, y: p.y - 1 } : p.y < y || this.#long(p, 'rowspan') ? p : null
 				};
 			})
 		);
@@ -452,7 +507,8 @@ export class TableEditing {
 				return {
 					op: { do: 'removeColumn', at: x },
 					at: { x, y: this.at.y },
-					map: (p) => (p.x === x ? null : p.x > x ? { x: p.x - 1, y: p.y } : p)
+					map: (p) =>
+						p.x > x ? { x: p.x - 1, y: p.y } : p.x < x || this.#long(p, 'colspan') ? p : null
 				};
 			})
 		);
@@ -526,7 +582,8 @@ export class TableEditing {
 			Array.from({ length: w }, (_, i) => {
 				const c = this.inBox.find((c) => c.x === x + i && c.y === y + j);
 				if (!c) return '[]';
-				return `[${c.code && !c.text.startsWith('$') ? '#' : ''}${c.text}]`;
+				const plain = !c.code || c.text.startsWith('$') || !Number.isNaN(+c.text);
+				return plain ? `[${c.text}]` : `[#(${c.text})]`;
 			}).join(', ')
 		);
 		return rows.map((r) => `${r},\n`).join('');
@@ -536,6 +593,7 @@ export class TableEditing {
 
 	select(at: Point, to = at, caret: 'start' | 'end' | number = 'end') {
 		const from = this.at;
+		this.away = false;
 		this.at = this.#origin(at);
 		this.to = this.#origin(to);
 		this.#marks = { at: this.#mark(this.at), to: this.#mark(this.to) };
@@ -598,12 +656,17 @@ export class TableEditing {
 		// what isn't in the document goes first
 		const d = this.draftOf(this.at);
 		if (d?.half && !again) this.drafts = this.drafts.filter((o) => o !== d);
-		else void this.#run(async () => void (again ? this.#undo.redo() : this.#undo.undo()));
+		else
+			void this.#run(async () => {
+				if (again) this.#undo.redo();
+				else this.#undo.undo();
+				this.#undone = this.compiler.version;
+			});
 	}
 	/** Where a place in the active cell is in the text; null while that isn't known. */
 	place(caret: number): number | null {
 		const c = this.cell;
-		if (!c?.at || this.#read !== this.compiler.version) return null;
+		if (!c?.at || this.away || this.#read !== this.compiler.version) return null;
 		return Math.min(c.at[0] + caret, c.at[1]);
 	}
 	/** The others see where one is, and the preview goes along. */
@@ -618,33 +681,39 @@ export class TableEditing {
 		if (view.state.selection.main.head !== pos) view.dispatch({ selection: { anchor: pos } });
 	}
 
-	/** False: there is a cell that isn't complete, and it is shown. */
+	#unsent = () => this.drafts.filter((d) => bare(d.text) !== d.base);
+	/** False: there is a cell that can't go into the document, and it is shown. */
 	leave(): boolean {
-		const d = this.drafts.find((d) => d.half);
+		const d = this.trouble ? this.#unsent()[0] : this.drafts.find((d) => d.half);
 		if (!d || (same(d, this.at) && this.#warned)) return true;
 		this.#warned = true;
 		this.select(d);
 		return false;
 	}
 	#warned = false;
-	/** (Everything else is on its way into the text already.) */
+	/** What is on its way into the text still gets there. */
 	close() {
-		const left = this.drafts.filter((d) => d.half);
+		if (this.#unsent().some((d) => !d.half)) this.#write();
 		const end = () => {
+			if (this.#closed) return;
 			this.#closed = true;
 			this.text.unobserve(this.#changed);
 			clearTimeout(this.#again);
 			this.#undo.stopCapturing();
-		};
-		void this.#queue.then(end, end);
-		if (left.length)
-			toast(`Not in the document, it wasn’t complete: “${left[0].text.slice(0, 60)}”`, {
+			const left = this.#unsent();
+			if (!left.length) return;
+			const why = left.some((d) => d.half)
+				? 'it wasn’t complete'
+				: 'there was an error in the table';
+			toast(`Not in the document, ${why}: “${left[0].text.slice(0, 60)}”`, {
 				duration: 30_000,
 				action: {
 					label: 'Copy it',
 					onClick: () => void navigator.clipboard.writeText(left.map((d) => d.text).join('\n\n'))
 				}
 			});
+		};
+		void this.#queue.then(end, end);
 	}
 }
 

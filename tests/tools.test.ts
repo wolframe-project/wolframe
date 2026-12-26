@@ -23,6 +23,7 @@ test('two write in one text', () => {
 	expect(merge('one two', 'one two!', 'zero one two')).toBe('zero one two!');
 	expect(merge('one two', 'ONE two', 'one TWO')).toBe('ONE TWO');
 	expect(merge('one', 'one', 'two')).toBe('two');
+	expect(merge('a😀', 'a😁', 'a😂').isWellFormed()).toBe(true);
 	expect(merge('one', 'two', 'one')).toBe('two');
 	for (const [base, mine, theirs] of [
 		['', 'mine', 'theirs'],

@@ -120,6 +120,8 @@ export type Cell = {
 	code: boolean;
 	/** Where the text is; null: the last row ends before it. */
 	at: [from: number, to: number] | null;
+	/** … and all of the cell, with its brackets or `table.cell(…)`. */
+	all: [from: number, to: number] | null;
 };
 export type Table = {
 	from: number;
@@ -146,6 +148,7 @@ export type TableOp =
 	| { do: 'align'; columns: number[]; to: string }
 	| { do: 'width'; column: number; to: string }
 	| { do: 'paste'; x: number; y: number; rows: string[][] };
-/** `half`: the text of a cell isn't complete; `open` is the sign that is still open. */
+/** `changes`: in the order of the text, all places are those before any of them.
+ *  `half`: the text of a cell isn't complete; `open` is the sign that is still open. */
 export type Edited =
-	{ change: Change } | { half: { open: string | null; message: string } } | { no: No };
+	{ changes: Change[] } | { half: { open: string | null; message: string } } | { no: No };

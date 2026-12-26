@@ -33,8 +33,10 @@ fn edit(text: &str, op: TableOp) -> Edited {
 /// The text after a change.
 fn done(text: &str, op: TableOp) -> String {
     match edit(text, op) {
-        Edited::Change(d) => open(text, |c| {
-            c.edit("/main.typ", d.from, d.to, &d.text).unwrap();
+        Edited::Changes(all) => open(text, |c| {
+            for d in all.iter().rev() {
+                c.edit("/main.typ", d.from, d.to, &d.text).unwrap();
+            }
             c.text("/main.typ").unwrap()
         }),
         other => panic!("{other:?}: {text}"),
@@ -226,7 +228,7 @@ fn comments_lines_and_other_arguments_stay() {
         for part in ["// two", "// first", "// between", "/* , */", "// second", "// last", "stroke: none"] {
             assert_eq!(now.matches(part).count(), 1, "{op:?} {part}\n{now}");
         }
-        assert_eq!(now.matches("table.hline()").count(), 2, "{op:?}\n{now}");
+        assert_eq!(now.matches("table.hline(").count(), 2, "{op:?}\n{now}");
         assert_eq!(ours(&read(&now)), typst(&now), "{now}");
     }
     assert_eq!(done(text, RemoveRow { at: 0 }), text.replace("[a], [b], // first", "// first"));
@@ -339,16 +341,128 @@ fn a_big_one_is_quick() {
     c.table("/main.typ", 1);
     let read = t.elapsed();
     for op in [write(3, 50, "new"), AddRow { at: 50, after: true }, RemoveColumn { at: 4 }, MoveRow { at: 90, to: 3 }] {
-        assert!(matches!(c.table_edit("/main.typ", 1, &op), Some(Edited::Change(_))));
+        assert!(matches!(c.table_edit("/main.typ", 1, &op), Some(Edited::Changes(_))));
     }
     println!("read {read:?}, four changes {:?}", t.elapsed() - read);
     assert!(t.elapsed().as_millis() < 1000, "{:?}", t.elapsed());
 }
 
+/// The same places as Typst's.
+fn like_typst(text: &str) {
+    assert_eq!(ours(&read(text)), typst(text), "{text}");
+}
+#[test]
+fn what_functions_make() {
+    like_typst("#let c = table.cell\n#table(columns: 2, c(fill: red)[a], [b], c(fill: blue)[c], [d])");
+    like_typst("#import \"lib.typ\" as lib\n#table(columns: 2, lib.toprule, [a], [b], lib.line(), [c], [d])");
+    let all: String = (0..12).map(|i| format!("#let l{i}() = [a]\n")).collect();
+    let calls: String = (0..12).map(|i| format!("l{i}(), ")).collect();
+    like_typst(&format!("{all}#let rule() = table.hline()\n#table(columns: 2, {calls}rule(), [x], [y])"));
+    like_typst("#table(columns: 2, {table.hline()}, [a], [c], (table.hline()), [d], [e])");
+    // every call of a function that makes cells is looked at, and what else there may be
+    for text in [
+        "#let c = table.cell\n#table(columns: 2, c(fill: red)[a], [b], c(colspan: 2)[d], [e], [f])",
+        "#import table: cell\n#table(columns: 2, cell(fill: red)[a], [b], cell(colspan: 2)[d], [e], [f])",
+        "#let c(n, b) = table.cell(colspan: n, b)\n#table(columns: 2, c(1)[a], [b], c(2)[d], [e])",
+        "#let big = true\n#table(columns: 2, if big { table.cell(colspan: 2)[a] } else [b], [c], [d])",
+        "#set table(columns: 3)\n#table([a], [b], [c])",
+    ] {
+        let path = |c: &mut Core| c.table("/main.typ", text.rfind("table(").unwrap() + 1);
+        assert_eq!(open(text, path), Some(Looked::No(No::Code)), "{text}");
+    }
+    // nobody calls it, so nobody knows
+    let unused = "#let f(c) = table(columns: 2, c[a], [b])";
+    assert_eq!(core(&[("/main.typ", unused)]).table("/main.typ", 14), Some(Looked::No(No::Code)));
+    read("#set table(stroke: none)\n#table([a], [b], [c])");
+}
+#[test]
+fn an_error_changes_no_kind() {
+    let text = "#let c(n) = table.cell(fill: red)[#n]\n#let r = table.hline()\n#table(columns: 2, c(1), [b], r, c(2), [d])";
+    let mut c = core(&[("/main.typ", text)]);
+    let pos = text.rfind("table(").unwrap() + 1;
+    let see = |c: &Core| match c.table("/main.typ", pos) {
+        Some(Looked::Table(t)) => shown(&t).join("; "),
+        other => format!("{other:?}"),
+    };
+    let first = see(&c);
+    assert_eq!(first, "0,0 c(1); 1,0 b; 0,1 c(2); 1,1 d");
+    // an unknown name before the table, in the table, and a call just being written
+    c.edit("/main.typ", text.len(), text.len(), "\n#nothing").unwrap();
+    c.edit("/main.typ", 0, 0, "#nothing\n").unwrap();
+    let moved = pos + 9;
+    assert_eq!(match c.table("/main.typ", moved) { Some(Looked::Table(t)) => shown(&t).join("; "), o => format!("{o:?}") }, first);
+    c.edit("/main.typ", 0, 9, "").unwrap();
+    let b = text.find("[b]").unwrap() + 1;
+    c.edit("/main.typ", b, b, "#emp").unwrap();
+    assert_eq!(see(&c), first.replace(" b;", " #empb;"));
+}
+#[test]
+fn lines_move_along() {
+    let ends = |text: &str, op: TableOp, end: &str| {
+        let now = done(text, op.clone());
+        assert!(now.contains(end), "{op:?} {text}\n→ {now}");
+        let e = open(&now, |c| c.compile().diagnostics);
+        assert!(e.is_empty(), "{now}: {e:?}");
+    };
+    ends("#table(columns: 2, table.vline(x: 2), [a], [b])", RemoveColumn { at: 0 }, "table.vline(x: 1)");
+    ends("#table(columns: 1, [a], [b], table.hline(y: 2))", RemoveRow { at: 0 }, "table.hline(y: 1)");
+    let y = "#table(columns: 2, [a], [b], [c], [d], table.hline(y: 1, end: 1))";
+    ends(y, AddRow { at: 0, after: false }, "(y: 2, end: 1)");
+    ends(y, AddRow { at: 0, after: true }, "(y: 2, end: 1)");
+    ends(y, AddRow { at: 1, after: false }, "(y: 1, end: 1)");
+    ends(y, AddColumn { at: 0, after: false }, "(y: 1, end: 2)");
+    ends(y, AddColumn { at: 1, after: false }, "(y: 1, end: 1)");
+    ends(y, MoveRow { at: 0, to: 1 }, "(y: 1, end: 1)");
+    assert_eq!(edit(y, RemoveColumn { at: 0 }), Edited::No(No::Other));
+    // one that goes by the cell before it stays between the same rows
+    ends("#table(columns: 1, [a], table.hline(), [b], [c])", MoveRow { at: 0, to: 2 }, "table.hline(y: 1), [b], [c], [a]");
+    ends("#table(columns: 1, [a], table.hline(), [b], [c])", MoveRow { at: 1, to: 2 }, "[a], table.hline(), [c], [b]");
+    let code = "#let n = 1\n#table(columns: 1, [a], [b], table.hline(y: n))";
+    assert_eq!(edit(code, AddRow { at: 0, after: true }), Edited::No(No::Code));
+    ends(code, write(0, 0, "x"), "table.hline(y: n)");
+}
+#[test]
+fn only_what_differs() {
+    let of = |text: &str, op: TableOp| match edit(text, op) {
+        Edited::Changes(all) => all.into_iter().map(|c| {
+            let was: Vec<_> = text.encode_utf16().collect();
+            format!("{}→{}", String::from_utf16(&was[c.from..c.to]).unwrap(), c.text)
+        }).collect::<Vec<_>>(),
+        other => panic!("{other:?}"),
+    };
+    // a new row is put before the brackets of the next, never between them and their text
+    let rows = "🙂#table(\n  columns: 1,\n  [a],\n  [b],\n)";
+    assert_eq!(of(rows, AddRow { at: 1, after: false }), ["→[],\n  "]);
+    assert_eq!(of(rows, RemoveRow { at: 0 }), ["[a],\n  →"]);
+    assert_eq!(of(rows, write(0, 0, "a😀")), ["→😀"]);
+    assert_eq!(of(rows, write(0, 0, "a")), Vec::<String>::new());
+    assert_eq!(of("#table(columns: 2, [a], [b])", Header { on: true }), ["→table.header(", "→)"]);
+    assert_eq!(of("#table(columns: 2, table.header([a], [b]), [c], [d])", Header { on: false }), ["table.header(→", ")→"]);
+    assert_eq!(of("#table[a][b]", AddColumn { at: 0, after: true }), ["→(columns: 2, ", "→, [], ", "→, [])"]);
+    assert_eq!(of("#table(columns: 2, [a], [b])", Merge { x: 0, y: 0, w: 2, h: 1 }), ["→table.cell(colspan: 2)", "→ b", ", [b]→"]);
+}
+#[test]
+fn a_cell_that_ends_in_a_comment() {
+    let text = "#table(columns: 1,\n  [a // note\n  ], [b])";
+    assert_eq!(done(text, write(0, 0, "ab // note")), text.replace("[a ", "[ab "));
+}
+#[test]
+fn only_widths() {
+    let text = "#table(columns: 2, [a], [b])";
+    for w in ["1fr", "3cm", "40%", "50% - 1em", "1.5fr"] {
+        assert!(done(text, Width { column: 0, to: w.into() }).contains(w));
+    }
+    for w in ["foo", "3", "90deg", "1fr + 1cm", "", "[a]", "1cm // x"] {
+        assert!(matches!(edit(text, Width { column: 0, to: w.into() }), Edited::Half { .. }), "{w}");
+    }
+}
+
 /// Changes one after the other, in every order: always what Typst sees too, and nothing gets lost.
 #[test]
 fn any_changes() {
-    let mut seed = 7u64;
+    // (more of them: `SEED=1 ROUNDS=4000`)
+    let set = |name: &str, or: u64| std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(or);
+    let mut seed = set("SEED", 7);
     let mut pick = move |n: usize| {
         seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
         (seed >> 33) as usize % n
@@ -361,9 +475,10 @@ fn any_changes() {
         "#table(\n  columns: 2,\n  [a],\n  [b],\n\n  [c],\n  [d], /* , */\n  table.vline(),\n)",
         "#grid(columns: (1fr,) * 4, gutter: 3pt, grid.cell(colspan: 4)[a], [b], [c], grid.cell(rowspan: 2, colspan: 2)[d], [e], [f])",
         "#table[a][b]",
+        "#table(\n  columns: 3,\n  table.hline(),\n  table.header([A], [B], [C]),\n  table.hline(start: 1, end: 3),\n  [a], [b], [c],\n  table.hline(y: 3),\n  [d], [e], [f],\n  table.vline(x: 1, start: 1),\n  [g], [h], [i],\n  table.hline(),\n)",
     ];
     let (mut changed, mut refused) = (0, 0);
-    for round in 0..140 {
+    for round in 0..set("ROUNDS", 160) as usize {
         let mut text = starts[round % starts.len()].to_string();
         for _ in 0..8 {
             let t = read(&text);
@@ -383,7 +498,7 @@ fn any_changes() {
             };
             let words = |t: &Table| t.cells.iter().filter(|c| !c.text.is_empty()).count();
             match edit(&text, op.clone()) {
-                Edited::Change(_) => {
+                Edited::Changes(_) => {
                     let now = done(&text, op.clone());
                     let after = read(&now);
                     let mine: Vec<_> = after.cells.iter().filter(|c| c.at.is_some()).map(|c| format!("{} {} {}x{}", c.x, c.y, c.colspan, c.rowspan)).collect();
@@ -397,6 +512,8 @@ fn any_changes() {
                     changed += 1;
                     text = now;
                 }
+                // (a line that would have no columns left)
+                Edited::No(No::Other) if text.contains("start: ") && matches!(op, RemoveRow { .. } | RemoveColumn { .. }) => refused += 1,
                 Edited::No(No::Other) => panic!("{op:?}\n{text}"),
                 Edited::No(_) => refused += 1,
                 // text where a string or a call was
