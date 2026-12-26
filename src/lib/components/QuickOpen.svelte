@@ -139,7 +139,9 @@
 		e.stopPropagation();
 		if (open) open = false;
 		// (one that is just fading out is no longer in the way)
-		else if (!document.querySelector(':is([role=dialog], [role=alertdialog]):not([data-state=closed])'))
+		else if (
+			!document.querySelector(':is([role=dialog], [role=alertdialog]):not([data-state=closed])')
+		)
 			void show();
 	}}
 />
