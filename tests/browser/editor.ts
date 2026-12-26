@@ -428,6 +428,177 @@ await run([
 		}
 	],
 	[
+		'what others write while the answer comes damages nothing',
+		async (page, app) => {
+			await open(
+				page,
+				app,
+				await app.doc({ 'main.typ': 'one two three\n\n///\n#let f(x) = x', 'b.typ': 'B' })
+			);
+			const all = () => source(page);
+			/** As somebody else would: not through the editor. */
+			const write = (at: number, text: string) =>
+				page.evaluate(
+					([at, text]) =>
+						(document.querySelector('[data-workspace]') as any).workspace.files
+							.find((f: any) => f.path === 'main.typ')
+							.text.insert(at, text),
+					[at, text] as const
+				);
+			const is = (part: string) =>
+				page.waitForFunction(
+					(part) =>
+						(document.querySelector('[data-workspace]') as any).workspace.files
+							.find((f: any) => f.path === 'main.typ')
+							.text.toString()
+							.includes(part),
+					part
+				);
+			// the list for the whole comment is open
+			await put(page, 18);
+			await page.keyboard.press('Control+Space');
+			await page.locator('.cm-tooltip-autocomplete li', { hasText: 'Document this' }).waitFor();
+			await write(0, 'Intro 🎉 ');
+			await page.waitForTimeout(150);
+			await page.keyboard.press('Enter');
+			await is(')');
+			const text = await all();
+			ok(text.startsWith('Intro 🎉 one two three\n\n/// '), text);
+			ok(!text.includes('))') && !text.includes(')let'), text);
+
+			const paste = (data: Record<string, string>, picture = false) =>
+				page.evaluate(
+					([data, picture]) => {
+						const all = new DataTransfer();
+						for (const [k, v] of Object.entries(data)) all.setData(k, v);
+						if (picture) all.items.add(new File(['x'], 'image.png', { type: 'image/png' }));
+						const e = new Event('paste', { bubbles: true, cancelable: true });
+						Object.defineProperty(e, 'clipboardData', { value: all });
+						document.querySelector('.cm-content')!.dispatchEvent(e);
+					},
+					[data, picture] as const
+				);
+			const table = {
+				'text/plain': 'a\tb',
+				'text/html': '<table><tr><td>a<br>c<td>b</tr></table>'
+			};
+			// typing goes on behind what was pasted
+			await put(page, 0);
+			await paste(table);
+			await page.keyboard.type('after');
+			await is('[a c], [b],\n)after');
+			// another file is opened at once
+			await page.evaluate(() =>
+				(document.querySelector('.cm-content') as any).cmTile.view.dispatch({
+					selection: { anchor: 0 }
+				})
+			);
+			await paste(table);
+			await page.evaluate(() =>
+				(document.querySelector('[data-workspace]') as any).workspace.goto('/b.typ', 0)
+			);
+			await is(')#table(');
+			equal(await all(), 'B');
+		}
+	],
+	[
+		'a slow picture goes where it was pasted, with several cursors only once',
+		async (page, app) => {
+			await open(page, app, await app.doc({ 'main.typ': 'one two three' }));
+			await page.route('**/blob', async (route) => {
+				await new Promise((r) => setTimeout(r, 600));
+				await route.continue();
+			});
+			const paste = () =>
+				page.evaluate(() => {
+					const all = new DataTransfer();
+					all.items.add(new File(['x'], 'image.png', { type: 'image/png' }));
+					const e = new Event('paste', { bubbles: true, cancelable: true });
+					Object.defineProperty(e, 'clipboardData', { value: all });
+					document.querySelector('.cm-content')!.dispatchEvent(e);
+				});
+			await put(page, 3);
+			await paste();
+			await page.evaluate(() =>
+				(document.querySelector('.cm-content') as any).cmTile.view.dispatch({
+					selection: { anchor: 4, head: 7 }
+				})
+			);
+			const name = page.locator('.cm-name input');
+			await name.waitFor();
+			equal(await source(page), 'one#image("picture.png") two three');
+			await page.keyboard.press('Escape');
+			await page.evaluate(() => {
+				const view = (document.querySelector('.cm-content') as any).cmTile.view;
+				const S = view.state.selection.constructor;
+				const at = view.state.doc.length;
+				view.dispatch({ selection: S.create([S.cursor(0), S.cursor(at)], 1) });
+				view.focus();
+			});
+			await paste();
+			await name.waitFor();
+			await page.waitForFunction(() => document.activeElement?.closest('.cm-name'));
+			await page.keyboard.type('last');
+			await page.keyboard.press('Enter');
+			await name.waitFor({ state: 'detached' });
+			equal(await source(page), 'one#image("picture.png") two three#image("last.png")');
+		}
+	],
+	[
+		'bold does not wait for the compiler; without files there is nothing to write in',
+		async (page, app) => {
+			await open(page, app, await app.doc({ 'main.typ': '' }));
+			await put(page, 0);
+			await page.keyboard.type('x ');
+			await page.keyboard.press(`${mod}+b`);
+			await page.keyboard.type('bold');
+			await page.waitForFunction(() =>
+				document.querySelector('.cm-content')!.textContent!.includes('*')
+			);
+			equal(await source(page), 'x *bold*');
+			await page.keyboard.type('er');
+			equal(await source(page), 'x *bolder*');
+			await page.evaluate(() => {
+				const ws = (document.querySelector('[data-workspace]') as any).workspace;
+				ws.sync.doc.getMap('files').delete(ws.open);
+			});
+			await page.locator('.cm-content[contenteditable=false]').waitFor();
+			equal((await page.locator('.cm-content').innerText()).trim(), '');
+		}
+	],
+	[
+		'a picture is not added when writing was forbidden meanwhile',
+		async (page, app) => {
+			const id = await app.doc({ 'main.typ': 'a' });
+			const role = (role: string) =>
+				app.as(`/api/doc/${id}/member/ana`, {
+					method: 'PUT',
+					body: JSON.stringify({ role }),
+					headers: { 'content-type': 'application/json' }
+				});
+			await role('write');
+			await page.goto(`${app.urlOf('ana')}/d/${id}`);
+			await page.waitForSelector('.cm-content');
+			await idle(page);
+			await page.route('**/blob', async (route) => {
+				const answer = await route.fetch();
+				await role('read');
+				await page.getByText('You can only read').first().waitFor();
+				await route.fulfill({ response: answer });
+			});
+			await page.evaluate(() => {
+				const all = new DataTransfer();
+				all.items.add(new File(['x'], 'image.png', { type: 'image/png' }));
+				const e = new Event('paste', { bubbles: true, cancelable: true });
+				Object.defineProperty(e, 'clipboardData', { value: all });
+				document.querySelector('.cm-content')!.dispatchEvent(e);
+			});
+			await page.getByText('The picture isn’t added').waitFor();
+			equal(await source(page), 'a');
+			equal(await page.locator('[role=treeitem]').count(), 1);
+		}
+	],
+	[
 		'packages are completed from the index',
 		async (page, app) => {
 			await open(page, app, await app.doc({ 'main.typ': '' }));

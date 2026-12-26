@@ -442,7 +442,14 @@ pub(crate) fn comment_above(node: &LinkedNode) -> Option<String> {
     let mut at = node.prev_sibling_with_trivia();
     while let Some(n) = at {
         match n.kind() {
-            SyntaxKind::LineComment => lines.push(n.leaf_text().clone()),
+            // (at the end of a line it is about that line)
+            SyntaxKind::LineComment
+                if n.prev_sibling_with_trivia().is_none_or(|p| {
+                    p.kind() == SyntaxKind::Parbreak || p.leaf_text().contains('\n')
+                }) =>
+            {
+                lines.push(n.leaf_text().clone())
+            }
             SyntaxKind::Hash => {}
             SyntaxKind::Space if n.leaf_text().matches('\n').count() < 2 => {}
             _ => break,

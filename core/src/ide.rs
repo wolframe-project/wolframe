@@ -231,16 +231,49 @@ impl Core {
             SyntaxKind::Str if !ends => return "other",
             _ => {}
         }
-        // `#name` is over where its text ends
-        let after_embedded = ends
-            && leaf.mode_after() == Some(SyntaxMode::Code)
-            && root.leaf_at(cursor, Side::After).is_some_and(|next| {
-                next.offset() >= cursor
-                    && matches!(next.parent_mode(), Some(SyntaxMode::Markup))
-                    && next.kind() != SyntaxKind::Hash
-            });
-        if after_embedded {
-            return "markup";
+        // what a `let`, `set` or `show` still waits for
+        let mut before = Some(leaf.clone());
+        while let Some(n) = before.take_if(|n| {
+            matches!(n.kind(), SyntaxKind::Space | SyntaxKind::Parbreak) || n.is_empty()
+        }) {
+            before = n.prev_leaf();
+        }
+        let waits = before.is_some_and(|n| {
+            matches!(
+                (n.kind(), n.parent_kind()),
+                (SyntaxKind::Eq, Some(SyntaxKind::LetBinding))
+                    | (SyntaxKind::Colon, Some(SyntaxKind::ShowRule))
+                    | (SyntaxKind::Set | SyntaxKind::Show, _)
+            ) && source.text().get(n.range().end..cursor).is_some_and(|t| !t.contains('\n'))
+        });
+        if waits {
+            return "code";
+        }
+        // `#name` is over where its text ends, a statement only with its line
+        if ends && leaf.mode_after() == Some(SyntaxMode::Code) {
+            let mut node = leaf.clone();
+            while let Some(p) = node.parent().filter(|p| p.range().end == cursor) {
+                if matches!(p.kind(), SyntaxKind::Markup | SyntaxKind::Math) {
+                    break;
+                }
+                node = p.clone();
+            }
+            let statement = matches!(
+                node.kind(),
+                SyntaxKind::LetBinding
+                    | SyntaxKind::SetRule
+                    | SyntaxKind::ShowRule
+                    | SyntaxKind::ModuleImport
+                    | SyntaxKind::ModuleInclude
+                    | SyntaxKind::Hash
+            );
+            if !statement && node.get().errors_and_warnings().0.is_empty() {
+                match node.parent_kind() {
+                    Some(SyntaxKind::Markup) => return "markup",
+                    Some(SyntaxKind::Math) => return "math",
+                    _ => {}
+                }
+            }
         }
         match leaf.mode_after() {
             Some(SyntaxMode::Markup) => "markup",

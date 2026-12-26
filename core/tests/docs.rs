@@ -148,6 +148,15 @@ fn one_argument() {
 }
 
 #[test]
+fn a_comment_behind_something_is_about_that() {
+    let d = doc("#let a = 1 // about a\n#let |f(x) = x", &[]);
+    assert!(d.docs.is_empty());
+    let d = doc("#let |f(\n  x, // the x\n  y, // the y\n  // the z\n  z,\n) = x", &[]);
+    let p: Vec<_> = d.params.unwrap().iter().map(|p| plain(&p.docs)).collect();
+    assert_eq!(p, ["", "", "the z"]);
+}
+
+#[test]
 fn a_parameter_is_not_the_function() {
     let (c, pos) = at("/// Doc\n#let f(x) = [#x|]\n#f(1)", &[]);
     assert!(c.hover("/main.typ", pos).is_none_or(|h| h.doc.is_none_or(|d| d.name != "f")));
@@ -213,6 +222,19 @@ fn modes() {
     assert_eq!(mode("`a|b`"), "other");
     assert_eq!(mode("#\"a|b\""), "other");
     assert_eq!(mode("#f(1) |text"), "markup");
+    // still waiting for a value
+    assert_eq!(mode("#let x = |"), "code");
+    assert_eq!(mode("#let x = |\n\ntext"), "code");
+    assert_eq!(mode("#show table: |"), "code");
+    assert_eq!(mode("#let x = 1|"), "code");
+    assert_eq!(mode("#se|t text(red)"), "code");
+    assert_eq!(mode("#let x = 1\n|"), "markup");
+    // over, also at the end of the file
+    for text in ["#f(1)|", "#f[a]|", "#x|", "#if a {}|", "#f(1)|\ntext", "#x| text"] {
+        assert_eq!(mode(text), "markup", "{text}");
+    }
+    assert_eq!(mode("#f(1|"), "code");
+    assert_eq!(mode("$ #x| $"), "math");
 }
 
 #[test]

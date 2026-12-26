@@ -71,6 +71,7 @@ export async function upload(
 export async function addPicture(ws: Workspace, f: File, name: string, beside: string) {
 	const folder = ['images', 'img'].find((p) => isFolder(ws, p)) ?? parentOf(beside);
 	const hash = await store(ws, await read(f));
+	if (ws.readOnly) throw new Error('The picture isn’t added, you can only read this document now');
 	// (looked at only now: files may have come meanwhile)
 	const wanted = cleanPath(join(folder, name)) ?? join(folder, 'picture.png');
 	const taken = (path: string) => !!fileAt(ws, path) || isFolder(ws, path);

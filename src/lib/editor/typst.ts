@@ -1,6 +1,7 @@
 // What the compiler knows, in the editor: colours, completion, hints, problems, definitions.
 import {
 	autocompletion,
+	closeCompletion,
 	snippet,
 	snippetCompletion,
 	type Completion,
@@ -9,6 +10,7 @@ import {
 } from '@codemirror/autocomplete';
 import { foldService } from '@codemirror/language';
 import {
+	EditorSelection,
 	EditorState,
 	Prec,
 	StateEffect,
@@ -157,8 +159,18 @@ const complete =
 			options: all.map((c): Completion => {
 				const option = { label: c.label, detail: c.detail ?? undefined, type: TYPES[c.kind] };
 				const { over, apply } = c;
-				if (over && apply !== null)
-					return { ...option, apply: (view, me) => snippet(apply)(view, me, ...over) };
+				if (over && apply !== null) {
+					// the list stays open while others write: only its own place moves along
+					const was = cx.state.sliceDoc(...over);
+					return {
+						...option,
+						apply(view, me, at) {
+							const [a, b] = over.map((pos) => pos - from + at);
+							if (view.state.sliceDoc(Math.max(0, a), b) === was) snippet(apply)(view, me, a, b);
+							else closeCompletion(view);
+						}
+					};
+				}
 				if (c.apply === null) return option;
 				return c.apply.includes('${')
 					? snippetCompletion(c.apply, option)
@@ -208,26 +220,64 @@ function isMarker(state: EditorState, at: number): boolean {
 	return !!item && isMarker(state, above.from + item[0].length);
 }
 const writing = (compiler: Compiler, path: string) => {
-	const mark = (sign: string) => (view: EditorView) => {
-		const was = view.state;
-		if (was.readOnly) return true;
-		void compiler.mode(path, was.selection.main.head).then((mode) => {
-			if (mode === 'markup' && view.state.doc === was.doc) view.dispatch(wrap(view.state, sign));
-		});
-		return true;
-	};
-	return keymap.of([
-		{ key: 'Mod-b', run: mark('*'), preventDefault: true },
-		{ key: 'Mod-i', run: mark('_'), preventDefault: true },
-		{
-			key: 'Enter',
-			run(view) {
-				const next = !view.state.readOnly && goOn(view.state, (at) => isMarker(view.state, at));
-				if (next) view.dispatch(next);
-				return !!next;
+	type Marked = { sign: string; from: number; to: number };
+	/** Bold and italic wait for the compiler; what is written until then belongs inside. */
+	const marks = ViewPlugin.fromClass(
+		class {
+			all: Marked[][] = [];
+			constructor(readonly view: EditorView) {}
+			update(u: ViewUpdate) {
+				if (!u.docChanged) return;
+				for (const m of this.all.flat()) {
+					m.from = u.changes.mapPos(m.from, -1);
+					m.to = u.changes.mapPos(m.to, 1);
+				}
+			}
+			async add(sign: string) {
+				const { ranges, mainIndex } = this.view.state.selection;
+				const marked = ranges.map(({ from, to }) => ({ sign, from, to }));
+				this.all.push(marked);
+				const mode = await compiler.steady(() => compiler.mode(path, marked[mainIndex].from));
+				if (!this.all.includes(marked)) return; // another file is open
+				this.all = this.all.filter((m) => m !== marked);
+				const { state } = this.view;
+				if (mode !== 'markup' || state.readOnly) return;
+				const chosen = EditorSelection.create(
+					marked.map((m) => EditorSelection.range(m.from, m.to)),
+					mainIndex
+				);
+				const same = state.selection.ranges.every(
+					(r, i) => r.from === chosen.ranges[i]?.from && r.to === chosen.ranges[i].to
+				);
+				const spec = wrap(state, sign, chosen);
+				this.view.dispatch(
+					same ? spec : { ...spec, selection: state.selection.map(state.changes(spec.changes), -1) }
+				);
+			}
+			destroy() {
+				this.all = [];
 			}
 		}
-	]);
+	);
+	const mark = (sign: string) => (view: EditorView) => {
+		if (!view.state.readOnly) void view.plugin(marks)?.add(sign);
+		return true;
+	};
+	return [
+		marks,
+		keymap.of([
+			{ key: 'Mod-b', run: mark('*'), preventDefault: true },
+			{ key: 'Mod-i', run: mark('_'), preventDefault: true },
+			{
+				key: 'Enter',
+				run(view) {
+					const next = !view.state.readOnly && goOn(view.state, (at) => isMarker(view.state, at));
+					if (next) view.dispatch(next);
+					return !!next;
+				}
+			}
+		])
+	];
 };
 
 /** For a `.typ` file; `goto` opens a place in a file, `word` is what was clicked. */

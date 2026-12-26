@@ -7,54 +7,71 @@ export const escape = (text: string) =>
 	text
 		.replace(/[\\*_`$#@<>~[\]]/g, '\\$&')
 		.replace(/\/(?=[/*])/g, '\\/')
+		// Typst makes dashes and an ellipsis of these
+		.replace(/--+/g, (s) => '\\-'.repeat(s.length))
+		.replace(/\.{3}/g, '\\...')
 		// what would start a heading or a list
 		.replace(/^(\s*)([-+/]|=+)(?=\s)/gm, '$1\\$2')
 		.replace(/^(\s*\d+)\.(?=\s)/gm, '$1\\.');
 
-/** `#table(…)` without the `#`. */
-export function table(rows: Cell[][]): string {
-	// the widest row, with what reaches into it from above
-	const down: number[] = [];
-	let columns = 1;
-	rows.forEach((row, y) => {
-		const width = row.reduce((n, c) => n + (c.colspan ?? 1), 0);
-		columns = Math.max(columns, width + (down[y] ?? 0));
-		for (const c of row)
-			for (let i = 1; i < (c.rowspan ?? 1); i++)
-				down[y + i] = (down[y + i] ?? 0) + (c.colspan ?? 1);
-	});
-	const cell = (c: Cell) => {
-		const text = `[${escape(c.text.trim().replace(/\s+/g, ' '))}]`;
+/** `#table(…)` without the `#`; with a caption a figure around it. */
+export function table(all: Cell[][], caption = ''): string {
+	/** Columns that are taken by cells from above. */
+	const taken: number[] = all.map(() => 0);
+	const rows = all.map((row, y) =>
+		row.map((c) => {
+			const colspan = c.colspan ?? 1;
+			// 0 = to the end, and never further
+			const rowspan = Math.min(c.rowspan || Infinity, c.rowspan === undefined ? 1 : all.length - y);
+			for (let i = 1; i < rowspan; i++) taken[y + i] += colspan;
+			return { ...c, colspan, rowspan };
+		})
+	);
+	const widths = rows.map((row, y) => row.reduce((n, c) => n + c.colspan, taken[y]));
+	const columns = Math.max(1, ...widths);
+	const inside = (text: string) => `[${escape(text.trim().replace(/\s+/g, ' '))}]`;
+	const cell = (c: (typeof rows)[0][0]) => {
 		const spans = (['colspan', 'rowspan'] as const)
-			.filter((s) => (c[s] ?? 1) > 1)
+			.filter((s) => c[s] > 1)
 			.map((s) => `${s}: ${c[s]}`);
-		return spans.length ? `table.cell(${spans.join(', ')})${text}` : text;
+		return (spans.length ? `table.cell(${spans.join(', ')})` : '') + inside(c.text);
 	};
-	const line = (row: Cell[]) => row.map(cell).join(', ');
-	const head = rows.length > 1 && !!rows[0].length && rows[0].every((c) => c.head);
-	const lines = rows
-		.filter((r) => r.length)
-		.map((r, i) => (head && !i ? `  table.header(${line(r)}),` : `  ${line(r)},`));
-	return `table(\n  columns: ${columns},\n${lines.join('\n')}\n)`;
+	const head =
+		rows.length > 1 && !!rows[0].length && rows[0].every((c) => c.head && c.rowspan === 1);
+	const lines = rows.flatMap((row, y) => {
+		if (!widths[y]) return [];
+		// a short row would be filled with cells of the next one
+		const cells = [...row.map(cell), ...Array(columns - widths[y]).fill('[]')].join(', ');
+		return !cells ? [] : head && !y ? `  table.header(${cells}),` : `  ${cells},`;
+	});
+	const made = `table(\n  columns: ${columns},\n${lines.join('\n')}\n)`;
+	if (!caption.trim()) return made;
+	return `figure(\n  caption: ${inside(caption)},\n  ${made.replace(/\n/g, '\n  ')},\n)`;
 }
 
 /** The cells, if a table is all that was copied. */
-export function cells(html: string): Cell[][] | null {
+export function cells(html: string): { rows: Cell[][]; caption: string } | null {
 	if (!/<table/i.test(html)) return null;
 	// (nothing in there is run or loaded)
 	const body = new DOMParser().parseFromString(html, 'text/html').body;
 	const all = body.querySelectorAll('table');
 	const bare = (s: string | null) => (s ?? '').replace(/\s/g, '');
-	body.querySelectorAll('style').forEach((s) => s.remove());
+	body.querySelectorAll('style, script').forEach((s) => s.remove());
 	if (all.length !== 1 || bare(all[0].textContent) !== bare(body.textContent)) return null;
+	// lines of their own stay words of their own
+	all[0].querySelectorAll('br, p, div, li, h1, h2, h3, h4, h5, h6').forEach((e) => {
+		e.before(' ');
+		e.after(' ');
+	});
 	const rows = [...all[0].rows].map((r) =>
 		[...r.cells].map((c) => ({
 			text: c.textContent ?? '',
 			head: c.tagName === 'TH',
 			colspan: Math.min(c.colSpan, 1000),
-			rowspan: Math.min(Math.max(1, c.rowSpan), 1000)
+			rowspan: c.rowSpan
 		}))
 	);
 	// one cell of a spreadsheet is just its text
-	return rows.reduce((n, r) => n + r.length, 0) > 1 ? rows : null;
+	if (rows.reduce((n, r) => n + r.length, 0) < 2) return null;
+	return { rows, caption: all[0].caption?.textContent ?? '' };
 }

@@ -74,7 +74,7 @@
 						marks,
 						detail: h.path.slice(1),
 						Icon: Hash as Component,
-						run: () => ws.goto(h.path, h.pos)
+						run: () => void jump(h)
 					}))
 			},
 			{
@@ -88,11 +88,19 @@
 	});
 	const entries = $derived(groups.flatMap((g) => g.all));
 
+	const outline = async () => (await ws.compiler?.steady(() => ws.compiler!.outline())) ?? [];
+	/** Somebody may have written above it since. */
+	async function jump(h: HeadingAt) {
+		const same = (await outline()).filter((o) => o.path === h.path && o.text === h.text);
+		const far = (o: HeadingAt) => Math.abs(o.pos - h.pos);
+		const now = same.sort((a, b) => far(a) - far(b))[0] ?? h;
+		ws.goto(now.path, now.pos);
+	}
 	async function show() {
 		query = '';
 		at = 0;
 		open = true;
-		headings = (await ws.compiler?.outline()) ?? [];
+		headings = await outline();
 	}
 	function take(e: Entry | undefined) {
 		if (!e) return;

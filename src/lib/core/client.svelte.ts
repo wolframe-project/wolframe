@@ -160,6 +160,15 @@ export class Compiler {
 		);
 	}
 
+	/** Asks again if the text has changed before the answer: null then only means that there is none. */
+	async steady<T>(ask: () => Promise<T | null>): Promise<T | null> {
+		for (let i = 0; ; i++) {
+			const version = this.#version;
+			const r = await ask();
+			if (r !== null || version === this.#version || i === 50) return r;
+		}
+	}
+
 	// ---- the document ----
 
 	#onChange = (events: Y.YEvent<Y.AbstractType<unknown>>[]) => {

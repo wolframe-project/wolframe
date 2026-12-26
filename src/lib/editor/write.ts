@@ -1,17 +1,23 @@
 // Keys that save typing: bold and italic, and lists and `///` comments that go on with Enter.
-import { EditorSelection, type EditorState, type TransactionSpec } from '@codemirror/state';
+import {
+	EditorSelection,
+	type EditorState,
+	type SelectionRange,
+	type TransactionSpec
+} from '@codemirror/state';
 
 /** Puts `mark` around each selection, or takes it away where it is around all of them. */
-export function wrap(state: EditorState, mark: string): TransactionSpec {
+export function wrap(state: EditorState, mark: string, chosen: EditorSelection = state.selection) {
 	const n = mark.length;
 	const text = (from: number, to: number) => state.sliceDoc(Math.max(0, from), to);
 	const outside = (from: number, to: number) =>
 		text(from - n, from) === mark && text(to, to + n) === mark;
 	const inside = (from: number, to: number) =>
 		to - from >= 2 * n && text(from, from + n) === mark && text(to - n, to) === mark;
-	const on = state.selection.ranges.every((r) => outside(r.from, r.to) || inside(r.from, r.to));
+	const on = chosen.ranges.every((r) => outside(r.from, r.to) || inside(r.from, r.to));
+	const at = state.update({ selection: chosen }).state;
 	return {
-		...state.changeByRange(({ from, to }) => {
+		...at.changeByRange(({ from, to }: SelectionRange) => {
 			if (!on)
 				return {
 					changes: [

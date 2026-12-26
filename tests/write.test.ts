@@ -85,6 +85,7 @@ test('text stays text', () => {
 	expect(escape('1. x')).toBe('1\\. x');
 	expect(escape('= x')).toBe('\\= x');
 	expect(escape('-5')).toBe('-5');
+	expect(escape('-- a---b ...')).toBe('\\-\\- a\\-\\-\\-b \\...');
 });
 test('tables', () => {
 	const t = (...texts: string[]) => texts.map((text) => ({ text }));
@@ -97,6 +98,16 @@ test('tables', () => {
 	// a cell that reaches down into rows that are then shorter
 	expect(table([[{ text: 'x', rowspan: 2 }, { text: 'y' }], t('z')])).toBe(
 		'table(\n  columns: 2,\n  table.cell(rowspan: 2)[x], [y],\n  [z],\n)'
+	);
+	// short rows are filled, or the next one would move up
+	expect(table([t('a', 'b', 'c'), t('d', 'e'), t('f', 'g', 'h')])).toBe(
+		'table(\n  columns: 3,\n  [a], [b], [c],\n  [d], [e], [],\n  [f], [g], [h],\n)'
+	);
+	// never further than the table; 0 = to its end
+	for (const rowspan of [0, 5])
+		expect(table([[{ text: 'x', rowspan }, { text: 'y' }], t('z')])).toContain('(rowspan: 2)[x]');
+	expect(table([t('a', 'b')], 'It_s')).toBe(
+		'figure(\n  caption: [It\\_s],\n  table(\n    columns: 2,\n    [a], [b],\n  ),\n)'
 	);
 });
 

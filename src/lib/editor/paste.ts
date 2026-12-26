@@ -2,9 +2,9 @@
 import { StateEffect, StateField, type Extension } from '@codemirror/state';
 import { dropCursor, EditorView, showTooltip, type TooltipView } from '@codemirror/view';
 import { toast } from 'svelte-sonner';
+import * as Y from 'yjs';
 import { attempt } from '../api.ts';
 import type { Compiler } from '../core/client.svelte.ts';
-import type { Mode } from '../core/types.ts';
 import { cleanPath, rename } from '../project.ts';
 import { join, nameOf, parentOf, quoted } from '../tree.ts';
 import { addPicture, upload } from '../upload.ts';
@@ -25,50 +25,85 @@ const ask = StateEffect.define<Naming | null>();
 
 const isPicture = (f: { type: string }) => f.type.startsWith('image/');
 
+/** A place in the shared text: it stays right whatever is written meanwhile, by anybody. */
+type Spot = { from: Y.RelativePosition; to: Y.RelativePosition };
+
 export function pasting(
 	ws: Workspace,
 	compiler: Compiler,
-	path: () => string,
+	/** The file, and its text. */
+	id: string,
+	text: Y.Text,
 	/** What is changed next is undone together with the change before. */
 	sameStep: () => void
 ): Extension {
-	/** Null: the text changed at that moment, for example by somebody else. */
-	const modeAt = async (at: number): Promise<Mode> => {
-		for (let i = 0; i < 5; i++) {
-			const mode = await compiler.mode('/' + path(), at);
-			if (mode) return mode;
-		}
-		return 'other';
+	const file = () => ws.files.find((f) => f.id === id);
+	const path = () => file()?.path ?? '';
+	const spot = (from: number, to = from): Spot => ({
+		// (what is typed on after a paste comes after it)
+		from: Y.createRelativePositionFromTypeIndex(text, from, from === to ? -1 : 0),
+		to: Y.createRelativePositionFromTypeIndex(text, to, -1)
+	});
+	const find = ({ from, to }: Spot) => {
+		const at = (p: Y.RelativePosition) =>
+			Y.createAbsolutePositionFromRelativePosition(p, ws.sync.doc)?.index ?? 0;
+		return { from: at(from), to: Math.max(at(from), at(to)) };
 	};
-	const put = (view: EditorView, text: string) =>
-		view.dispatch(view.state.replaceSelection(text), {
-			userEvent: 'input.paste',
-			scrollIntoView: true
-		});
-	const alive = (view: EditorView, was: string) => view.dom.isConnected && ws.open === was;
+	const modeAt = async (at: Spot) =>
+		(await compiler.steady(() => compiler.mode('/' + path(), find(at).from))) ?? 'other';
+	const shown = (view: EditorView) => view.dom.isConnected && ws.open === id;
 
-	async function picture(view: EditorView, f: File, name: string, named: boolean) {
-		const was = ws.open;
-		const mode = await modeAt(view.state.selection.main.head);
-		await attempt(async () => {
+	/** Puts it there, also if another file is open by now. Where it is then; null = not possible. */
+	function put(view: EditorView, at: Spot, make: (chosen: string) => string) {
+		if (!file() || ws.readOnly) return null;
+		const { from, to } = find(at);
+		const insert = make(text.toString().slice(from, to));
+		if (shown(view)) {
+			const { ranges, main } = view.state.selection;
+			const here = ranges.length > 1 || (main.from === from && main.to === to);
+			view.dispatch({
+				changes: { from, to, insert },
+				selection: here ? { anchor: from + insert.length } : undefined,
+				scrollIntoView: here,
+				userEvent: 'input.paste'
+			});
+		} else
+			ws.sync.doc.transact(() => {
+				text.delete(from, to - from);
+				text.insert(from, insert);
+			});
+		return { from, to: from + insert.length };
+	}
+
+	/** Where it ends then. */
+	async function picture(
+		view: EditorView,
+		at: Spot,
+		f: File,
+		name: string,
+		askName: boolean,
+		more = ''
+	) {
+		return attempt(async () => {
 			const made = await addPicture(ws, f, name, path());
-			if (!alive(view, was) || view.state.readOnly)
-				return void toast(`The picture is in the document as ${made.path}`);
-			const start = `${mode === 'code' ? '' : '#'}image(`;
-			const file = quoted(made.path, path());
-			const at = view.state.selection.main.from;
-			put(view, `${start}${file})`);
-			const from = at + start.length;
-			if (!named)
-				view.dispatch({
-					effects: ask.of({
-						...made,
-						from,
-						to: from + file.length,
-						create: (view) => field(view, made)
-					})
-				});
-			else view.focus();
+			const mode = await modeAt(at);
+			const start = `${mode === 'code' ? more : '#'}image(`;
+			const written = quoted(made.path, path());
+			const done = put(view, at, () => `${start}${written})`);
+			if (!done) return void toast(`The picture is in the document as ${made.path}`);
+			const from = done.from + start.length;
+			if (askName) {
+				if (shown(view))
+					view.dispatch({
+						effects: ask.of({
+							...made,
+							from,
+							to: from + written.length,
+							create: (view) => field(view, made)
+						})
+					});
+			} else if (shown(view)) view.focus();
+			return spot(done.to);
 		});
 	}
 
@@ -103,7 +138,7 @@ export function pasting(
 			view.dispatch({ effects: ask.of(null) });
 		};
 		function take() {
-			const now = view.state.field(naming);
+			const now = view.state.field(naming, false);
 			let wanted = input.value.trim();
 			if (!now || !wanted || wanted === name) return true;
 			// its ending says what kind of picture it is
@@ -146,21 +181,23 @@ export function pasting(
 	}
 
 	/** A table, or an address over selected text; false = an ordinary paste. */
-	function smart(view: EditorView, text: string, html: string) {
+	function smart(view: EditorView, copied: string, html: string) {
+		if (view.state.selection.ranges.length > 1) return false;
 		const { from, to } = view.state.selection.main;
-		const chosen = view.state.sliceDoc(from, to);
-		const one = view.state.selection.ranges.length === 1;
-		const address = one && chosen.trim() && /^https?:\/\/\S+$/.test(text.trim());
-		const rows = address ? null : cells(html);
-		if (!address && !rows) return false;
-		const was = ws.open;
-		void modeAt(from).then((mode) => {
-			if (!alive(view, was)) return;
-			if (rows && mode !== 'other') put(view, (mode === 'code' ? '' : '#') + table(rows));
-			else if (address && mode === 'markup')
-				put(view, `#link("${text.trim().replace(/["\\]/g, '\\$&')}")[${chosen}]`);
-			else put(view, text.replace(/\r\n?/g, '\n'));
-		});
+		const address = copied.trim();
+		const link = !!view.state.sliceDoc(from, to).trim() && /^https?:\/\/\S+$/.test(address);
+		const found = link ? null : cells(html);
+		if (!link && !found) return false;
+		const at = spot(from, to);
+		void modeAt(at).then((mode) =>
+			put(view, at, (chosen) => {
+				if (found && mode !== 'other')
+					return (mode === 'code' ? '' : '#') + table(found.rows, found.caption);
+				if (link && mode === 'markup' && chosen.trim())
+					return `#link("${address.replace(/["\\]/g, '\\$&')}")[${chosen}]`;
+				return copied.replace(/\r\n?/g, '\n');
+			})
+		);
 		return true;
 	}
 
@@ -188,7 +225,8 @@ export function pasting(
 				if (f && !text.trim()) {
 					e.preventDefault();
 					const ending = { 'image/jpeg': 'jpg', 'image/svg+xml': 'svg' }[f.type];
-					void picture(view, f, `picture.${ending ?? f.type.slice(6)}`, false);
+					const { from, to } = view.state.selection.main;
+					void picture(view, spot(from, to), f, `picture.${ending ?? f.type.slice(6)}`, true);
 					return true;
 				}
 				if (plain || !smart(view, text, data.getData('text/html'))) return false;
@@ -218,8 +256,11 @@ export function pasting(
 				if (view.state.readOnly) return true;
 				const at = view.posAtCoords({ x: e.clientX, y: e.clientY }, false);
 				view.dispatch({ selection: { anchor: at } });
+				const start = spot(at);
 				void (async () => {
-					for (const f of files.filter(isPicture)) await picture(view, f, f.name, true);
+					let here: Spot | undefined;
+					for (const f of files.filter(isPicture))
+						here = (await picture(view, here ?? start, f, f.name, false, here && ', ')) ?? here;
 					const others = files.filter((f) => !isPicture(f));
 					if (others.length) await upload(ws, others, parentOf(path()));
 				})();

@@ -71,7 +71,9 @@ export function hints(compiler: Compiler, path: string): Extension {
 	};
 	async function ask(view: EditorView) {
 		const n = ++asked;
-		const now = await compiler.signature(path, view.state.selection.main.head);
+		const now = await compiler.steady(() =>
+			compiler.signature(path, view.state.selection.main.head)
+		);
 		if (n !== asked || (!now && !view.state.field(open))) return;
 		view.dispatch({ effects: show.of(now) });
 	}

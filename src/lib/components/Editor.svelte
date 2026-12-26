@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { EditorState } from '@codemirror/state';
 	import { EditorView } from '@codemirror/view';
 	import { untrack } from 'svelte';
 	import { stateFor } from '#lib/editor/index.ts';
@@ -19,6 +20,7 @@
 
 	const file = $derived(ws.file);
 	const compiler = $derived(ws.compiler);
+	const empty = $derived(!file);
 	const text = $derived(file?.text);
 	const path = $derived(file ? '/' + file.path : '');
 	const readOnly = $derived(ws.readOnly);
@@ -31,6 +33,11 @@
 	$effect(() => ws.sync.here.open(ws.open));
 	// another file, another name for it, or no longer allowed to write
 	$effect(() => {
+		if (compiler && view && empty) {
+			// the last file was deleted: nothing to write in
+			current = { id: '', path: '' };
+			view.setState(EditorState.create({ extensions: EditorView.editable.of(false) }));
+		}
 		if (!text || !compiler || !view) return;
 		const id = ws.open;
 		const v = view;
@@ -51,12 +58,7 @@
 								if (prefs.follow && prefs.preview && (u.selectionSet || typed)) ws.moved();
 							}),
 							typst(compiler, path, (...a) => ws.goto(...a)),
-							pasting(
-								ws,
-								compiler,
-								() => path.slice(1),
-								() => (ws.undoOf(text, id).lastChange = Date.now())
-							)
+							pasting(ws, compiler, id, text, () => (ws.undoOf(text, id).lastChange = Date.now()))
 						]
 					: []
 			})
