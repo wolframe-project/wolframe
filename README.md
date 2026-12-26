@@ -53,10 +53,10 @@ Ctrl is Cmd on a Mac.
 A table is normal text. A right click in one and "Edit table…" opens a window over the source that shows every cell in its place; "Insert a table…" in quick open makes a new one.
 
 - **What is written in a cell** is in the document at once, as Typst source: `*bold*`, `$x^2$`. A cell that isn't complete, such as one with an open bracket, waits until it is, and says so.
-- **Keys:** Tab goes to the next cell, and from the last one into a new row; Enter goes down, Shift+Enter is a new line, Escape closes the window; Shift+arrows or dragging select several cells.
+- **Keys:** Tab goes to the next cell, and from the last one into a new row; Enter goes down, Shift+Enter is a new line, Escape closes the window; Shift+arrows or dragging select several cells. Shift+Tab from the first cell, or with several selected, goes to the buttons.
 - **Rows and columns** have a handle at the edge: a click on it offers insert, remove and width, dragging it moves them. Cells can be merged and split, the first row can be the header, and what is selected goes left, to the middle or right.
 - **Pasting** cells from a spreadsheet, a web page or another Typst table fills from the chosen cell on, and the table grows if it has to.
-- **Everything else in the table** (lines, colours, comments) stays as it is. What can't be done without breaking it is switched off and says why. Tables whose cells are made by code can only be changed in the text.
+- **Everything else in the table** (lines, colours, comments) stays as it is; lines with a number (`hline(y: 2)`) move along. What can't be done without breaking it is switched off and says why. Tables whose cells are made by code (`..data`, functions that merge cells, `#set table(columns: …)`) can only be changed in the text.
 
 ## Long documents
 

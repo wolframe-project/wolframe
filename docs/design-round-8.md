@@ -13,7 +13,8 @@ Approved by Markus on 2026-12-26: [Wolframe: tools in the text](https://claude.a
 Small things that follow from these and aren't in the artifact:
 
 - "Done" with a cell that isn't complete goes to that cell first. A second "Done" closes the window, and the message has "Copy it" for the text that isn't in the document.
-- If somebody removes the cell one is writing in, a message has "Copy its text".
+- If somebody removes the cell one is writing in, a message has "Copy its text". No cell is active then until one is chosen, so that nothing gets into another one.
+- "Done" while the table has an error in it says so in the same way, if something isn't in the document.
 - "That isn't a width: …" in the column's menu, "There is an error in it" in the window's head while the table can't be read, and "The text has changed meanwhile" when a fix no longer fits.
 
 A screen, state or dialog that is missing there, or has to look different, goes into the artifact first and waits for an OK.

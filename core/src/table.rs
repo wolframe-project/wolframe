@@ -633,6 +633,10 @@ impl<'a> Grid<'a> {
                 What::Group(_) => return Err(No::Error),
             };
             let Cellish { list, node: (mut spot, x, y) } = Cellish { list: found[i].list, node: found[i].node.clone() };
+            // (where Typst puts these depends on more than is read here)
+            if g != 0 && y.is_some() {
+                return Err(No::Other);
+            }
             let free = |at: usize| taken.get(at) != Some(&true) && (g != 0 || rows.get(at / cols).copied().flatten().is_none_or(|r| r == 0));
             let at = match (x, y) {
                 (Some(x), Some(y)) => y * cols + x,

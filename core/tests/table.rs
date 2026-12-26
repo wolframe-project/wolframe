@@ -328,6 +328,7 @@ fn copied_from_typst() {
 }
 #[test]
 fn placed_by_hand() {
+    assert_eq!(look("#table(columns: 2, table.header(table.cell(y: 3)[a], [b]), [c])"), Looked::No(No::Other));
     let text = "#table(columns: 2, table.cell(x: 1)[a], [b])";
     assert_eq!(read(text).shape, Some(No::Placed));
     assert_eq!(edit(text, AddRow { at: 0, after: true }), Edited::No(No::Placed));
