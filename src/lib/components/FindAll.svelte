@@ -86,7 +86,8 @@
 	function put(hits: Hit[], say: boolean) {
 		const { doc } = ws.sync;
 		const changes = replacing(doc, hits, query.by, query);
-		ws.step(() => write(doc, changes), say ? `${placesIn(changes)} replaced` : '');
+		if (changes.length)
+			ws.step(() => write(doc, changes), say ? `${placesIn(changes)} replaced` : '');
 		look();
 	}
 	const all = () =>

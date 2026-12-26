@@ -1,5 +1,5 @@
 // Changes in several files at once: finding and replacing, and what a new name means elsewhere.
-import * as Y from 'yjs';
+import type * as Y from 'yjs';
 import { count } from './count.ts';
 import type { Change } from './core/types.ts';
 import { files, type FileEntry } from './project.ts';
@@ -84,20 +84,6 @@ export function replacement(hit: Hit, by: string, { regexp }: Query): string {
 		}
 		return all;
 	});
-}
-
-/** Runs it as one step; the function returned takes back only that, whatever was written since. */
-export function undoable(doc: Y.Doc, run: () => void): () => void {
-	const mine = {};
-	const undo = new Y.UndoManager([doc.getMap('files'), doc.getMap('words')], {
-		trackedOrigins: new Set([mine]),
-		captureTimeout: 0
-	});
-	doc.transact(run, mine);
-	return () => {
-		undo.undo();
-		undo.destroy();
-	};
 }
 
 /** Writes the changes; places are those of the text now. */

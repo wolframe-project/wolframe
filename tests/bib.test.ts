@@ -1,8 +1,17 @@
 import { expect, test } from 'bun:test';
 import * as Y from 'yjs';
-import { write } from '../src/lib/across.ts';
-import { add, entry, keyFor, readBib, readYaml, sources, type Source } from '../src/lib/bib.ts';
+import {
+	add,
+	bring,
+	entry,
+	keyFor,
+	readBib,
+	readYaml,
+	sources,
+	type Source
+} from '../src/lib/bib.ts';
 import { addText, files } from '../src/lib/project.ts';
+import { Steps } from '../src/lib/steps.ts';
 
 const none: Source = {
 	type: '',
@@ -169,26 +178,67 @@ other:
 		reason: 'The sources are in a.yml, where they can’t be added yet'
 	});
 });
-test('adding: a new file and the bibliography', () => {
-	const doc = make({ 'main.typ': 'Text' });
-	const r = add(files(doc), id(doc, 'main.typ'), crank);
+const all = (doc: Y.Doc) => Object.fromEntries(files(doc).map((f) => [f.path, f.text!.toString()]));
+/** Adds it, and cites it at a place in the main file. */
+function cite(doc: Y.Doc, s: Source, at?: number) {
+	const r = add(files(doc), id(doc, 'main.typ'), s);
 	if ('reason' in r) throw new Error(r.reason);
-	expect([r.key, r.path, r.make]).toEqual(['crank1947', 'refs.bib', entry(crank, 'crank1947')]);
-	write(doc, r.changes);
-	expect(files(doc)[0].text!.toString()).toBe('Text\n\n#bibliography("refs.bib")\n');
+	const text = at === undefined ? [] : [{ path: '/main.typ', from: at, to: at, text: `@${r.key}` }];
+	const steps = new Steps(doc, new Map());
+	const { run, ground } = bring(doc, r, text);
+	steps.add(run, '', ground);
+	return steps;
+}
+const turing = {
+	...crank,
+	doi: '10.1/t',
+	year: '1937',
+	authors: [{ family: 'Turing', given: 'A' }]
+};
+
+test('adding: a new file and the bibliography, and all of it back', () => {
+	const doc = make({ 'main.typ': 'Text ' });
+	// (at the very end: before the bibliography)
+	const steps = cite(doc, crank, 5);
+	expect(all(doc)).toEqual({
+		'main.typ': 'Text @crank1947\n\n#bibliography("refs.bib")\n',
+		'refs.bib': entry(crank, 'crank1947')
+	});
+	steps.back();
+	expect(all(doc)).toEqual({ 'main.typ': 'Text ' });
+});
+test('adding: what somebody else added stays when it is taken back', () => {
+	const doc = make({ 'main.typ': 'Text ' });
+	const steps = cite(doc, crank, 5);
+	cite(doc, turing, 0);
+	steps.back();
+	expect(readBib(all(doc)['refs.bib']).map((e) => e.key)).toEqual(['turing1937']);
+	expect(all(doc)['main.typ']).toBe('@turing1937Text \n\n#bibliography("refs.bib")\n');
 });
 test('adding: into the file that is used, never twice', () => {
 	const doc = make({
 		'a.bib': '@book{crank1947, title={x}}',
 		'z/refs.bib': '@book{y, title={y}}\n',
-		'z/main.typ': '#show: t.with(bibliography("refs.bib"))'
+		'main.typ': '#show: t.with(bibliography("z/refs.bib"))'
 	});
-	const main = id(doc, 'z/main.typ');
-	const r = add(files(doc), main, crank);
-	if ('reason' in r) throw new Error(r.reason);
-	expect([r.key, r.path, r.make, r.changes.length]).toEqual(['crank1947a', 'z/refs.bib', null, 1]);
-	write(doc, r.changes);
+	const before = all(doc);
+	const steps = cite(doc, crank);
 	expect(sources(files(doc)).map((e) => e.key)).toEqual(['crank1947', 'y', 'crank1947a']);
-	const again = add(files(doc), main, { ...crank, doi: crank.doi.toLowerCase() });
-	expect(again).toEqual({ key: 'crank1947a', path: '', make: null, changes: [] });
+	expect(all(doc)['main.typ']).toBe(before['main.typ']);
+	const again = add(files(doc), id(doc, 'main.typ'), { ...crank, doi: crank.doi.toLowerCase() });
+	expect(again).toEqual({ key: 'crank1947a', path: '', entry: '', call: null });
+	steps.back();
+	expect(all(doc)).toEqual(before);
+});
+test('adding: into the file the bibliography names, also if it isn’t there yet', () => {
+	const doc = make({ 'main.typ': '#bibliography("my.bib")', 'other.bib': '' });
+	cite(doc, crank);
+	expect(Object.keys(all(doc))).toEqual(['main.typ', 'my.bib', 'other.bib']);
+	const comment = make({ 'main.typ': '// #bibliography("my.bib")\nhttps://x.org' });
+	cite(comment, crank);
+	expect(all(comment)['main.typ']).toContain('\n\n#bibliography("refs.bib")\n');
+});
+test('a type like a built-in name is just another type', () => {
+	expect(entry({ ...crank, type: 'constructor' }, 'k')).toStartWith('@misc{k,');
+	expect(readBib('@book{k, title={a \\constructor{} b}}')[0].title).toBe('a b');
 });

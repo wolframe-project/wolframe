@@ -22,7 +22,7 @@ Run everything through `nix develop -c …`. Only bun, all dependencies are devD
 - `core/src/ide.rs`: what the editor asks (completion, hover, parameters, headings); `docs.rs` reads documentation, Typst's own and tidy's `///`, into a small tree.
 - `src/lib/editor/`: `docs.ts` draws documentation, `hints.ts` the parameters, `paste.ts` + `convert.ts` what is pasted, `write.ts` bold, italic and Enter.
 - `core/src/names.rs` finds what a name means (rename, paths of moved files), `prose.rs` what is text (outline, words), `spell.rs` checks it. `src/lib/editor/naming.ts` and `spelling.ts` are their side in the editor, `spot.ts` keeps a place while others write.
-- `src/lib/across.ts`: changes in several files. Always through `step()` of the workspace, which undoes them as one. `Outline.svelte`, `FindAll.svelte` and `Sources.svelte` are the screens.
+- `src/lib/across.ts`: changes in several files. Always through `step()` of the workspace (`steps.ts`), which undoes them as one. `Outline.svelte`, `FindAll.svelte` and `Sources.svelte` are the screens.
 - `src/lib/bib.ts` reads and writes `.bib` files; `server/sources.ts` asks Crossref: only signed-in users, limited, a fixed address.
 - `src/lib/project.ts`: the shape of a document (files by id, `path` and `text` or `blob`; `words` that are spelt right), for browser and server.
 - `src/lib/server/namespace.ts`: whose packages are called `@markus/…`. Given once, never changed. `name` is `markus/sheet` in `packages`, `releases` and `own.ts`, but `sheet` in `typst.toml` and `manifests`.
@@ -47,7 +47,7 @@ Run everything through `nix develop -c …`. Only bun, all dependencies are devD
 - A package that isn't released is the document as it is now: the answer has the header `x-working-copy`, and open documents ask for it every 3 seconds (`#lookNow` in `client.svelte.ts`).
 - Pages are changed in place (`src/lib/patch.ts`): replacing them froze Firefox for half a second.
 - Leaving a page: Chromium ends the event stream first and throws away IndexedDB's last writes. `Sync.leaving` therefore sends without asking and also writes to `localStorage`.
-- `step()` isn't known to the editor's own undo: Ctrl/Cmd+Z is caught in `d/[id]/+page.svelte` while a step was the last thing done, and only then.
+- `step()` isn't known to the editor's own undo: Ctrl/Cmd+Z is caught in `d/[id]/+page.svelte` when a step is next. Steps are only taken back in their order: an older one under a newer one would write garbage. A file a step has made only goes if nobody else has written in it (`Ground`).
 - What Crossref answers is foreign text: only `entry()` in `bib.ts` may turn it into BibTeX.
 - The word that is being written isn't marked as wrong, and outline and spelling wait for a pause: neither may slow down typing.
 - Going back is chosen on the history's page but done by the document's page (`doLater`/`takeLater`): there it can be undone.

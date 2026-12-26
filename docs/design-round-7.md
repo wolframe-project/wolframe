@@ -8,6 +8,6 @@ Approved by Markus on 2026-12-26: [Wolframe: long documents](https://claude.ai/a
 - **Spelling:** a thin blue wavy line (errors of the compiler are red), suggestions at a right click with the best one bold, "Spelling On/Off" in the ⋯ menu.
 - **Rename** (F2) is a field below the name, like the one for a pasted picture. It says how many places there are, or why the name can't be used, while it is typed.
 
-Small things that follow from these and aren't in the artifact: "Not a regular expression", "Only the first 500 are listed", "No suggestions", "Nothing to rename here", and the message with "Undo" after renaming in several files.
+Small things that follow from these and aren't in the artifact: "Not a regular expression", "Only the first 500 are listed", "No suggestions", "Nothing to rename here", "Taken back: …" after Ctrl/Cmd+Z, a sentence in the rename field about calls that can't be followed, and the message with "Undo" after renaming in several files. Only the last message with "Undo" stays.
 
 A screen, state or dialog that is missing there, or has to look different, goes into the artifact first and waits for an OK.

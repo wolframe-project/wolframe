@@ -238,7 +238,7 @@ await run([
 			await until(page, 'lib.typ', BOOK['lib.typ']);
 			await until(page, 'ch1.typ', BOOK['ch1.typ'] + 'More.');
 			await until(page, 'ch2.typ', '= The plate\nWe look at a thin plate, and only a sheet.\n');
-			await page.getByText('places in 3 files replaced').waitFor({ state: 'detached' });
+			await page.getByText('Taken back: 4 places in 3 files replaced').waitFor();
 			await page.keyboard.press(`${mod}+z`);
 			await until(page, 'ch2.typ', BOOK['ch2.typ']);
 			// after something was typed the key takes that back first
@@ -248,6 +248,11 @@ await run([
 			await page.keyboard.type('x');
 			await page.keyboard.press(`${mod}+z`);
 			await until(page, 'ch2.typ', BOOK['ch2.typ'].replaceAll('plate', 'sheet'));
+			await page.keyboard.press(`${mod}+z`);
+			await until(page, 'ch2.typ', BOOK['ch2.typ']);
+			await panel.getByRole('button', { name: 'Replace all' }).click();
+			await until(page, 'ch2.typ', BOOK['ch2.typ'].replaceAll('plate', 'sheet'));
+			await page.getByText('5 places in 3 files replaced', { exact: true }).waitFor();
 			await undo(page).click();
 			await until(page, 'ch2.typ', BOOK['ch2.typ']);
 			await until(page, 'lib.typ', BOOK['lib.typ']);
@@ -316,6 +321,15 @@ await run([
 			await box.getByText('Carslaw, Jaeger · 1959').waitFor();
 			await box.getByRole('combobox').fill('zzzz');
 			await box.getByText('Nothing found for that').waitFor();
+			// somebody adds a file: what is typed stays
+			await page.evaluate(async () => {
+				const ws = (document.querySelector('[data-workspace]') as any).workspace;
+				const f = ws.files[0];
+				ws.sync.doc.getMap('files').get(f.id).set('path', 'b.bib');
+				await new Promise((r) => setTimeout(r, 100));
+				ws.sync.doc.getMap('files').get(f.id).set('path', f.path);
+			});
+			equal(await box.getByRole('combobox').inputValue(), 'zzzz');
 			answer = { status: 502, body: { message: 'x' } };
 			await box.getByRole('combobox').fill('yyyy');
 			await box.getByText('Crossref can’t be reached right now').waitFor();
@@ -347,6 +361,18 @@ await run([
 				'main.typ',
 				'As in @carslaw #f(cite(<carslaw>)).\n\n$ x $ <eq:x>\n\n#bibliography("a.bib")\n'
 			);
+		}
+	],
+	[
+		'an address is no citation: Enter is a new line',
+		async (page, app) => {
+			await open(page, app, { 'main.typ': 'x' });
+			await go(page, 'main.typ', 1);
+			await page.keyboard.type(' hans\\@uni-ulm.de');
+			await page.waitForTimeout(400);
+			await page.keyboard.press('Enter');
+			await until(page, 'main.typ', 'x hans\\@uni-ulm.de\n');
+			equal(await page.getByRole('dialog').count(), 0);
 		}
 	],
 	[

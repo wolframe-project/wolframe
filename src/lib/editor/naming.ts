@@ -4,6 +4,7 @@ import { Decoration, EditorView, keymap, showTooltip, type TooltipView } from '@
 import { toast } from 'svelte-sonner';
 import type * as Y from 'yjs';
 import { placesIn, write } from '../across.ts';
+import { count } from '../count.ts';
 import type { Compiler } from '../core/client.svelte.ts';
 import type { Named, Renamed } from '../core/types.ts';
 import type { Workspace } from '../workspace.svelte.ts';
@@ -56,10 +57,13 @@ export function naming(ws: Workspace, compiler: Compiler, path: string, text: Y.
 		view.dispatch({ effects: ask.of({ from: here.from, to: here.to, create }) });
 	}
 
-	function field(view: EditorView, { name, places }: Named, at: () => number): TooltipView {
+	function field(view: EditorView, { name, places, loose }: Named, at: () => number): TooltipView {
 		const input = el('input');
 		input.value = name;
-		const plain = `${placesIn(places)}. Enter renames ${places.length > 1 ? 'all' : 'it'}`;
+		const more = loose
+			? `. “${name}:” is also in ${count(loose, 'call')} that can’t be followed, check there`
+			: '';
+		const plain = `${placesIn(places)}. Enter renames ${places.length > 1 ? 'all' : 'it'}${more}`;
 		const says = el('small', '', plain);
 		says.setAttribute('role', 'status');
 		let over = false;

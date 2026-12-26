@@ -143,8 +143,11 @@ const complete =
 const citing =
 	(compiler: Compiler, path: string, cite: (from: number, to: number, typed: string) => void) =>
 	async (cx: CompletionContext): Promise<CompletionResult | null> => {
-		const start = cx.matchBefore(/@[\p{L}\p{N}_:.-]*$/u);
+		// (labels have a ":", keys don't; an address or `\@` isn't a citation)
+		const start = cx.matchBefore(/@[\p{L}\p{N}_.-]*$/u);
 		if (!start || cx.state.readOnly) return null;
+		if (/[\\/\p{L}\p{N}]/u.test(cx.state.sliceDoc(Math.max(0, start.from - 1), start.from)))
+			return null;
 		const mode = await compiler.steady(() => compiler.mode(path, start.from));
 		if (mode !== 'markup') return null;
 		const result = (from: number, typed: string): CompletionResult => ({
@@ -161,7 +164,7 @@ const citing =
 			],
 			update: (_now, from, _to, cx) => {
 				const typed = cx.state.sliceDoc(from, cx.pos);
-				return /^[\p{L}\p{N}_:.-]*$/u.test(typed) ? result(from, typed) : null;
+				return /^[\p{L}\p{N}_.-]*$/u.test(typed) ? result(from, typed) : null;
 			}
 		});
 		return result(start.from + 1, start.text.slice(1));

@@ -2,15 +2,14 @@
 	// A source to cite: first those of the document, then what Crossref finds.
 	import Book from '@lucide/svelte/icons/book';
 	import Globe from '@lucide/svelte/icons/globe';
-	import { tick } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import { toast } from 'svelte-sonner';
-	import { write } from '#lib/across.ts';
 	import { api, Failed } from '#lib/api.ts';
-	import { add, sources, type Entry, type Source } from '#lib/bib.ts';
+	import { add, bring, sources, type Entry, type Source } from '#lib/bib.ts';
 	import * as Dialog from '#lib/components/ui/dialog/index.ts';
+	import type { Change } from '#lib/core/types.ts';
 	import { placeOf } from '#lib/editor/spot.ts';
 	import { find } from '#lib/find.ts';
-	import { addText } from '#lib/project.ts';
 	import type { Citing, Workspace } from '#lib/workspace.svelte.ts';
 
 	let { ws }: { ws: Workspace } = $props();
@@ -36,7 +35,7 @@
 		if (!ws.citing) return;
 		citing = ws.citing;
 		query = citing.typed;
-		have = sources(ws.files);
+		have = untrack(() => sources(ws.files)); // (somebody else may add one meanwhile)
 		[at, found, asked, trouble] = [0, [], '', ''];
 	});
 	$effect(() => {
@@ -106,11 +105,11 @@
 		if (ws.readOnly) return;
 		// from here on nothing can come in between
 		const made = entry
-			? { key: entry.key, make: null, changes: [], path: '' }
+			? { key: entry.key, path: '', entry: '', call: null }
 			: add(ws.files, ws.main, source!);
 		if ('reason' in made) return void toast(made.reason);
-		const { key, make, path } = made;
-		const changes = [...made.changes];
+		const { key } = made;
+		let cited: Change | null = null;
 		let end: number | null = null;
 		const f = file();
 		if (spot && f?.text) {
@@ -123,17 +122,15 @@
 				/^[\p{L}\p{N}_\-[]|^[:.][\p{L}\p{N}_]/u.test(text.slice(to, to + 3))
 			)
 				cite += ' ';
-			changes.push({ path: '/' + f.path, from, to, text: cite });
+			cited = { path: '/' + f.path, from, to, text: cite };
 			end = from + cite.length;
 		}
 		const shown = ws.open === id && !!view;
-		if (make || made.changes.length)
-			ws.step(() => {
-				if (make) addText(doc, path, make);
-				write(doc, changes);
-			}, `“${source!.title}” is in ${path}`);
-		else if (shown && end !== null) {
-			const { from, to, text: insert } = changes[0];
+		if (made.entry) {
+			const { ground, run } = bring(doc, made, cited ? [cited] : []);
+			ws.step(run, `“${source!.title}” is in ${made.path}`, ground);
+		} else if (shown && cited) {
+			const { from, to, text: insert } = cited;
 			view.dispatch({ changes: { from, to, insert }, userEvent: 'input.cite' });
 		}
 		if (shown && end !== null) view.dispatch({ selection: { anchor: end } });

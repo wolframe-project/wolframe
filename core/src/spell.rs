@@ -7,6 +7,7 @@ use spellbook::Dictionary;
 use typst::foundations::Smart;
 use typst::model::Document;
 use typst::syntax::{LinkedNode, SyntaxKind, ast};
+use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
 use crate::names::walk;
 use crate::prose::{Seen, read};
@@ -14,6 +15,9 @@ use crate::{Core, File, file_id, files};
 
 /// Words remembered; a long thesis has fewer different ones.
 const KNOWN: usize = 50_000;
+/// Longer ones aren't words, or have no suggestions within a moment.
+const LONG: usize = 200;
+const LONG_TO_SUGGEST: usize = 30;
 
 /// Short forms of scientific texts that no dictionary has.
 const SHORT: &[&str] = &["al", "eq", "eqs", "et", "figs", "resp", "sec", "secs", "viz"];
@@ -147,11 +151,14 @@ impl Core {
             let letter = |i: usize| {
                 let quote = |c: char| c == '\'' || c == '’';
                 let inside = i > 0 && i + 1 < chars.len();
+                // (an accent of its own, or where a word may be broken)
+                let part = is_combining_mark(chars[i]) || chars[i] == '\u{ad}';
                 chars[i].is_alphanumeric()
+                    || part && i > 0
                     || quote(chars[i]) && inside && chars[i - 1].is_alphabetic() && chars[i + 1].is_alphabetic()
             };
             // an address, a file, a citation: "a@b.de", "lib.typ", "a_b"
-            if word.text.contains(['@', '_', '/', '\\']) || word.text.contains("://") {
+            if word.text.contains(['@', '_', '/', '\\']) || word.text.contains("://") || chars.len() > LONG {
                 return true;
             }
             let mut i = 0;
@@ -177,7 +184,8 @@ impl Core {
 
     fn fine(&self, lang: &str, chars: &[char], start: usize, end: usize) -> bool {
         let text = |a: usize, b: usize| -> String {
-            chars[a..b].iter().map(|c| if *c == '’' { '\'' } else { *c }).collect()
+            let plain = chars[a..b].iter().filter(|c| **c != '\u{ad}').map(|c| if *c == '’' { '\'' } else { *c });
+            plain.nfc().collect()
         };
         let right = |w: &str| self.speller.right(lang, w);
         let word = text(start, end);
@@ -207,8 +215,12 @@ impl Core {
     /// What a word could have been, the best first. Can take half a second.
     pub fn suggest(&self, word: &str) -> Vec<String> {
         let mut out = vec![];
+        let word: String = word.chars().filter(|c| *c != '\u{ad}').nfc().collect();
+        if word.chars().count() > LONG_TO_SUGGEST {
+            return out;
+        }
         if let Some(d) = wanted(self.lang()).first().and_then(|d| self.speller.dictionaries.get(*d)) {
-            d.suggest(word, &mut out);
+            d.suggest(&word, &mut out);
         }
         out.truncate(5);
         out

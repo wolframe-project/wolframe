@@ -44,8 +44,8 @@ Ctrl is Cmd on a Mac.
 ## Long documents
 
 - **Outline:** below the files, all headings in the order they are printed in, through every `#include "…"`. The number of words is that of the text itself: no code, formulas, comments or bibliography. With a selection it says how many are selected.
-- **Changes in several files** (replace all, a new name, a new source) are one step: Ctrl+Z right afterwards takes all of it back, "Undo" in the message also later. Only what you changed goes back, not what others wrote since.
-- **A new name** isn't given if something else would then mean something else. If a file gets another name or folder, the paths to it in the text change too.
+- **Changes in several files** (replace all, a new name, a new source) are one step: Ctrl+Z takes all of it back, in its order with what you typed, as does "Undo" in the message. Only what you changed goes back, not what others wrote since.
+- **A new name** isn't given if something else would then mean something else. Calls that can't be followed (a function that is itself a parameter, or in a dictionary) keep the old name of a parameter; the field says so. If a file gets another name or folder, the paths to it in the text change too.
 - **Sources** come from [Crossref](https://www.crossref.org), which can take some seconds. The server asks, and sends only what was typed. A new one goes into the `.bib` file of the document; without one, `refs.bib` and the bibliography at the end of the main file are made. Sources in a `.yml` file can be cited, but not added to.
 - **Spelling** is checked in the browser, no text is sent anywhere. The language is that of `#set text(lang: "de")`, otherwise English; in German text English words are fine too, other languages aren't checked. Words added to a document hold for everybody who writes in it. The ⋯ menu switches it off for this browser. The server downloads the dictionaries once.
 

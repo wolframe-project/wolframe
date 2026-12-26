@@ -36,7 +36,8 @@
 		ws = w;
 		back = takeLater(i);
 		return () => {
-			toast.dismiss('back'); // (its "Undo" is about this workspace)
+			toast.dismiss('back');
+			toast.dismiss('step'); // (its "Undo" is about this workspace)
 			void w.close();
 		};
 	});

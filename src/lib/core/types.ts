@@ -83,7 +83,13 @@ export type HeadingAt = {
 /** First the printed headings in their order, then the others. */
 export type Outline = { headings: HeadingAt[]; words: number };
 /** What can be renamed: a label (also the key of a source) or a name in the code. */
-export type Named = { name: string; kind: 'label' | 'name'; places: Target[] };
+export type Named = {
+	name: string;
+	kind: 'label' | 'name';
+	places: Target[];
+	/** So many calls with a parameter of this name can't be followed: they may mean it. */
+	loose: number;
+};
 export type Change = { path: string; from: number; to: number; text: string };
 /** Or why not: it means something else (in this file), it isn't a name, or it can't be called in a
  *  formula. */

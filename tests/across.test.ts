@@ -5,12 +5,12 @@ import {
 	placesIn,
 	replacing,
 	search,
-	undoable,
 	write,
 	type Hit,
 	type Query
 } from '../src/lib/across.ts';
 import { addBlob, addText, addWord, files, rename, words } from '../src/lib/project.ts';
+import { Steps, undoable } from '../src/lib/steps.ts';
 
 const make = (all: Record<string, string>) => {
 	const doc = new Y.Doc();
@@ -28,7 +28,7 @@ const query = (find: string, more: Partial<Query> = {}): Query => ({
 });
 function replace(doc: Y.Doc, hits: Hit[], by: string, q: Query) {
 	const changes = replacing(doc, hits, by, q);
-	return { says: placesIn(changes), undo: undoable(doc, () => write(doc, changes)) };
+	return { says: placesIn(changes), undo: undoable(doc, () => write(doc, changes)).undo };
 }
 const found = (doc: Y.Doc, q: Query) =>
 	search(files(doc), q)!.flatMap(({ file, hits }) =>
@@ -90,7 +90,7 @@ test('what has changed meanwhile stays', () => {
 });
 test('changes of the compiler, with a new path in the same step', () => {
 	const doc = make({ 'a.typ': '🙂 #image("p.png") b', 'b.typ': 'x' });
-	const undo = undoable(doc, () => {
+	const { undo } = undoable(doc, () => {
 		write(doc, [
 			{ path: '/a.typ', from: 19, to: 20, text: '' },
 			{ path: '/a.typ', from: 10, to: 17, text: '"q.png"' },
@@ -104,4 +104,49 @@ test('changes of the compiler, with a new path in the same step', () => {
 	undo();
 	expect(texts(doc)).toEqual({ 'a.typ': '🙂 #image("p.png") b', 'b.typ': 'x' });
 	expect(words(doc)).toEqual([]);
+});
+
+/** Steps, and an editor's undo for `a.typ`. */
+function steps(doc: Y.Doc) {
+	const [{ id, text }] = files(doc);
+	const me = {};
+	const typed = new Y.UndoManager(text!, { trackedOrigins: new Set([me]) });
+	const all = new Steps(doc, new Map([[id, typed]]));
+	return {
+		type: (at: number, s: string) => doc.transact(() => text!.insert(at, s), me),
+		replace: (find: string, by: string) => {
+			const q = query(find);
+			const hits = search(files(doc), q)!.flatMap((f) => f.hits);
+			const changes = replacing(doc, hits, by, q);
+			all.add(() => write(doc, changes), placesIn(changes));
+		},
+		/** As Ctrl+Z does it. */
+		back: () => (all.next(id) ? all.back() : void typed.undo()),
+		steps: all
+	};
+}
+test('steps and typing go back in the order they were done', () => {
+	const doc = make({ 'a.typ': '', 'b.typ': 'one' });
+	const s = steps(doc);
+	s.type(0, 'one ');
+	s.replace('one', 'two');
+	s.type(4, 'more');
+	expect(texts(doc)).toEqual({ 'a.typ': 'two more', 'b.typ': 'two' });
+	s.back();
+	expect(texts(doc)).toEqual({ 'a.typ': 'two ', 'b.typ': 'two' });
+	expect(s.back()).toBe('2 places in 2 files');
+	expect(texts(doc)).toEqual({ 'a.typ': 'one ', 'b.typ': 'one' });
+	s.back();
+	expect(texts(doc)).toEqual({ 'a.typ': '', 'b.typ': 'one' });
+	expect(s.steps.next('')).toBe(false);
+});
+test('a step on a step', () => {
+	const doc = make({ 'a.typ': 'x x' });
+	const s = steps(doc);
+	s.replace('x', 'yy');
+	s.replace('yy', 'zzz');
+	s.back();
+	expect(texts(doc)['a.typ']).toBe('yy yy');
+	s.back();
+	expect(texts(doc)['a.typ']).toBe('x x');
 });

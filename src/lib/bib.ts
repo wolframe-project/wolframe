@@ -1,6 +1,8 @@
 // Sources: BibTeX entries, read for lists and written from what Crossref knows (server/sources.ts).
+import type * as Y from 'yjs';
+import { write } from './across.ts';
 import type { Change } from './core/types.ts';
-import type { FileEntry } from './project.ts';
+import { addText, cleanPath, files, type FileEntry } from './project.ts';
 
 /** All of it is text of others: single lines, but nothing else is certain. */
 export type Source = {
@@ -65,7 +67,7 @@ const torn = (family: string) =>
 
 /** The entry for a `.bib` file. */
 export function entry(s: Source, key: string): string {
-	const kind = TYPES[s.type] ?? 'misc';
+	const kind = Object.hasOwn(TYPES, s.type) ? TYPES[s.type] : 'misc';
 	const inside = { article: 'journal', incollection: 'booktitle', inproceedings: 'booktitle' }[
 		kind
 	];
@@ -152,7 +154,9 @@ const read = (v: string) =>
 				letter
 					? (letter + ACCENTS[sign ?? accent]).normalize('NFC')
 					: name
-						? (LETTERS[name] ?? '')
+						? Object.hasOwn(LETTERS, name)
+							? LETTERS[name]
+							: ''
 						: (char ?? '')
 		)
 		.replace(/\s+/g, ' ')
@@ -250,6 +254,10 @@ export function readYaml(text: string): Entry[] {
 	});
 }
 
+/** Without comments. */
+const code = (f: FileEntry) =>
+	(f.text?.toString() ?? '').replace(/\/\*[^]*?\*\//g, '').replace(/(?<!:)\/\/.*/g, '');
+
 const isBib = (f: FileEntry) => !!f.text && f.path.endsWith('.bib');
 /** The files that some `bibliography("…")` names. */
 function used(all: FileEntry[]): Set<string> {
@@ -257,7 +265,7 @@ function used(all: FileEntry[]): Set<string> {
 	for (const f of all) {
 		if (!f.path.endsWith('.typ')) continue;
 		const folder = f.path.split('/').slice(0, -1);
-		for (const [, args] of f.text?.toString().matchAll(/\bbibliography\(([^)]*)\)/g) ?? [])
+		for (const [, args] of code(f).matchAll(/\bbibliography\(([^)]*)\)/g))
 			for (const [, path] of args.matchAll(/"([^"]+\.(?:bib|ya?ml))"/g)) {
 				const parts = path.startsWith('/') ? [] : [...folder];
 				for (const p of path.split('/')) {
@@ -281,38 +289,67 @@ export function sources(all: FileEntry[]): Entry[] {
 	});
 }
 
-/** How a source comes into the document: `changes`, or a new file and them. A reason if it can't. */
-export type Adding = { key: string; path: string; make: string | null; changes: Change[] };
+/** How a source comes into the document. `entry` is empty if it has it already. */
+export type Adding = {
+	key: string;
+	/** The `.bib` file, there or not, and what is written at its end. */
+	path: string;
+	entry: string;
+	/** The bibliography, if there is none. */
+	call: Change | null;
+};
 
+const gapAfter = (text: string) => (!text.trim() ? '' : text.endsWith('\n') ? '\n' : '\n\n');
+
+/** Or why it can't. */
 export function add(all: FileEntry[], main: string, s: Source): Adding | { reason: string } {
 	const have = sources(all);
 	const same = s.doi && have.find((e) => e.doi === bare(s.doi));
-	if (same) return { key: same.key, path: '', make: null, changes: [] };
+	if (same) return { key: same.key, path: '', entry: '', call: null };
 	const named = used(all);
-	const key = keyFor(s, new Set(have.map((e) => e.key)));
-	const text = entry(s, key);
-	const old = all.find((f) => isBib(f) && named.has(f.path)) ?? all.find(isBib);
+	const there = all.find((f) => isBib(f) && named.has(f.path));
 	const yaml = all.find((f) => named.has(f.path) && !isBib(f));
-	if (yaml && !old)
+	if (yaml && !there)
 		return { reason: `The sources are in ${yaml.path}, where they can’t be added yet` };
+	// (one that is named but isn't there yet)
+	const missing = [...named].find((p) => p.endsWith('.bib') && cleanPath(p) === p);
+	const old = there ?? (missing ? undefined : all.find(isBib));
+	const path = old?.path ?? missing ?? 'refs.bib';
 
-	const changes: Change[] = [];
-	const path = old?.path ?? 'refs.bib';
-	if (old) {
-		const before = old.text!.toString();
-		const gap = !before.trim() ? '' : before.endsWith('\n') ? '\n' : '\n\n';
-		const at = before.length;
-		changes.push({ path: '/' + path, from: at, to: at, text: gap + text });
-	}
+	const key = keyFor(s, new Set(have.map((e) => e.key)));
 	const typ = all.filter((f) => f.path.endsWith('.typ'));
 	const start = typ.find((f) => f.id === main);
-	if (start && !typ.some((f) => /\bbibliography\(/.test(f.text?.toString() ?? ''))) {
+	let call: Change | null = null;
+	if (start && !typ.some((f) => /\bbibliography\(/.test(code(f)))) {
 		const before = start.text!.toString();
 		const up = start.path.includes('/') || path.includes('/') ? '/' : '';
-		const gap = !before.trim() ? '' : before.endsWith('\n') ? '\n' : '\n\n';
-		const at = before.length;
-		const call = `${gap}#bibliography("${up}${path}")\n`;
-		changes.push({ path: '/' + start.path, from: at, to: at, text: call });
+		const text = `${gapAfter(before)}#bibliography("${up}${path}")\n`;
+		call = { path: '/' + start.path, from: before.length, to: before.length, text };
 	}
-	return { key, path, make: old ? null : text, changes };
+	return { key, path, entry: gapAfter(old?.text?.toString() ?? '') + entry(s, key), call };
+}
+
+/** Writes it, and the citation. Undone, it leaves what others have put into the file meanwhile, and
+ *  the bibliography with it. */
+export function bring(doc: Y.Doc, { path, entry, call }: Adding, cite: Change[]) {
+	const file = () => files(doc).find((f) => f.path === path);
+	const before = file()?.text?.toString() ?? '';
+	let id = '';
+	return {
+		ground: {
+			run() {
+				id = file()?.id ?? addText(doc, path, '');
+				if (call) write(doc, [call]);
+			},
+			unused: () =>
+				files(doc)
+					.find((f) => f.id === id)
+					?.text?.toString() === before
+		},
+		run: () =>
+			write(doc, [
+				...cite,
+				{ path: '/' + path, from: before.length, to: before.length, text: entry }
+			])
+	};
 }

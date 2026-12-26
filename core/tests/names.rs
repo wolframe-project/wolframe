@@ -102,6 +102,8 @@ fn files_that_import_each_other() {
 fn formulas() {
     assert_eq!(one("#let |kin = 1\n$kin + kin_1 kinx$", "pot"), "#let pot = 1\n$pot + pot_1 kinx$");
     assert_eq!(one("#let |kin = 1\n$kin + kin_1$", "e-kin"), "#let e-kin = 1\n$#e-kin + #e-kin;_1$");
+    // the ";" of a matrix isn't the end of the name
+    assert_eq!(one("#let |kin = 1\n$mat(kin; 2)$", "e-kin"), "#let e-kin = 1\n$mat(#e-kin;; 2)$");
     assert_eq!(refused(&[("/main.typ", "#let |f(x) = x\n$f$")], "f"), Renamed::Changes(vec![]));
     assert_eq!(refused(&[("/main.typ", "#let |norm2(x) = x\n$norm2(a)$")], "my-norm"), Renamed::Formula);
 }
@@ -111,6 +113,32 @@ fn taking_apart() {
     assert_eq!(one("#let d = (a: 1)\n#let (|a,) = d\n#a", "c"), "#let d = (a: 1)\n#let (a: c,) = d\n#c");
     assert_eq!(one("#let (a: |x) = (a: 1)\n#x", "c"), "#let (a: c) = (a: 1)\n#c");
     assert_eq!(one("#let (a, ..|x) = (1, 2)\n#x", "c"), "#let (a, ..c) = (1, 2)\n#c");
+}
+#[test]
+fn taking_dictionaries_apart() {
+    let data = "#let data = ((name: [A], age: 1),)\n";
+    let with = |t: &str| one(&format!("{data}{t}"), "who").replacen(data, "", 1);
+    assert_eq!(with("#for (|name, age) in data { name }"), "#for (name: who, age) in data { who }");
+    assert_eq!(with("#data.map(((|name, age)) => name).join()"), "#data.map(((name: who, age)) => who).join()");
+    assert_eq!(with("#let (|name, ..x) = data.first()\n#name"), "#let (name: who, ..x) = data.first()\n#who");
+    assert_eq!(one("#let |a = 1\n#{ (a,) = (a: 5) }\n#a", "c"), "#let c = 1\n#{ (a: c,) = (a: 5) }\n#c");
+    // pairs aren't dictionaries
+    assert_eq!(one("#for (|k, v) in (a: 1) { k }", "c"), "#for (c, v) in (a: 1) { c }");
+    assert_eq!(one("#(a: 1).pairs().map(((|k, v)) => k).join()", "c"), "#(a: 1).pairs().map(((c, v)) => c).join()");
+    assert_eq!(one("#let |a = 1\n#{ (a,) = (5,) }\n#a", "c"), "#let c = 1\n#{ (c,) = (5,) }\n#c");
+}
+#[test]
+fn calls_that_cannot_be_followed() {
+    let loose = |text: &str| {
+        let (core, path, pos) = at(&[("/main.typ", text)]);
+        core.named(&path, pos).unwrap().loose
+    };
+    let note = "#let note(|body: 1) = body\n";
+    assert_eq!(loose(&format!("{note}#note(body: 2) #table(body: 1) #table.cell(body: 1)")), 0);
+    assert_eq!(loose(&format!("{note}#let other(body: 1) = 1\n#other(body: 2)")), 0);
+    assert_eq!(loose(&format!("{note}#let ap(f) = f(body: 3)\n#ap(note)")), 1);
+    assert_eq!(loose(&format!("{note}#let lib = (note: note)\n#(lib.note)(body: 2) #note(..(body: 4))")), 2);
+    assert_eq!(loose("#let |body = 1\n#let ap(f) = f(body: 3)"), 0);
 }
 #[test]
 fn taken_or_no_name() {
@@ -203,6 +231,41 @@ fn moving_files() {
     let r = go(&[("/lib.typ", "/src/lib.typ")]);
     assert_eq!(r[3], "[package]\nentrypoint = \"src/lib.typ\"");
     assert_eq!(r[1], "#import \"../src/lib.typ\": x\n#image(\"../img/a.png\")");
+}
+#[test]
+fn moving_what_is_called_as_its_file() {
+    let go = |files: &[(&str, &str)], from: &str, to: &str| {
+        let (mut core, ..) = at(files);
+        for c in core.moved(&[(from.into(), to.into())]).iter().rev() {
+            core.edit(&c.path, c.from, c.to, &c.text).unwrap();
+        }
+        core.text(files[0].0).unwrap()
+    };
+    let lib = ("/lib.typ", "#let a = 1");
+    let main = |t: &'static str| [("/main.typ", t), lib];
+    assert_eq!(go(&main("#import \"lib.typ\"\n#lib.a"), "/lib.typ", "/my tools (2).typ"), "#import \"my tools (2).typ\" as lib\n#lib.a");
+    assert_eq!(go(&main("#import \"lib.typ\"\n#lib.a"), "/lib.typ", "/x/lib.typ"), "#import \"x/lib.typ\"\n#lib.a");
+    assert_eq!(go(&main("#import \"lib.typ\" as l"), "/lib.typ", "/t.typ"), "#import \"t.typ\" as l");
+    assert_eq!(go(&main("#import \"lib.typ\": *"), "/lib.typ", "/t.typ"), "#import \"t.typ\": *");
+    // a word that is also the name of a file without an ending
+    let files = [("/main.typ", "#d.at(\"intro\") #read(\"intro\")"), ("/intro", "x")];
+    assert_eq!(go(&files, "/intro", "/other"), "#d.at(\"intro\") #read(\"other\")");
+}
+#[test]
+fn moving_a_template() {
+    let toml = "[package]\nentrypoint = \"main.typ\"\n[template]\npath = \"start\"\nentrypoint = \"main.typ\"\nthumbnail = \"a.png\"\n";
+    let files = [("/typst.toml", toml), ("/main.typ", ""), ("/start/main.typ", ""), ("/a.png", "x")];
+    let go = |from: &str, to: &str| {
+        let (mut core, ..) = at(&files);
+        for c in core.moved(&[(from.into(), to.into())]).iter().rev() {
+            core.edit(&c.path, c.from, c.to, &c.text).unwrap();
+        }
+        core.text("/typst.toml").unwrap()
+    };
+    assert_eq!(go("/main.typ", "/lib.typ"), toml.replacen("main.typ", "lib.typ", 1));
+    assert_eq!(go("/start/main.typ", "/start/doc.typ"), toml.replace("path = \"start\"\nentrypoint = \"main.typ\"", "path = \"start\"\nentrypoint = \"doc.typ\""));
+    assert_eq!(go("/start/main.typ", "/new/main.typ"), toml.replace("\"start\"", "\"new\""));
+    assert_eq!(go("/a.png", "/img/a.png"), toml.replace("a.png", "img/a.png"));
 }
 #[test]
 fn broken_text() {

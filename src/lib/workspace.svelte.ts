@@ -3,7 +3,7 @@ import type { EditorView } from '@codemirror/view';
 import { tick, untrack } from 'svelte';
 import * as Y from 'yjs';
 import { toast } from 'svelte-sonner';
-import { undoable, write, type Found } from './across.ts';
+import { write, type Found } from './across.ts';
 import { api, attempt, count, LIBRARY } from './api.ts';
 import { withPackages } from './bundle.ts';
 import { openCore, type Compiler } from './core/client.svelte.ts';
@@ -16,6 +16,7 @@ import type { OwnPackage, Status } from './server/own.ts';
 import { firstPage } from './picture.ts';
 import { holdOpen } from './signout.ts';
 import { openDoc, type Sync } from './sync.ts';
+import { Steps, type Ground } from './steps.ts';
 import * as tabs from './tabs.ts';
 import { nameOf } from './tree.ts';
 import { unzip, zip, type Packed } from './zip.ts';
@@ -40,7 +41,8 @@ export type Citing = {
 	spot: Spot | null;
 	typed: string;
 };
-let steps = 0;
+/** Its message. */
+const STEP = 'step';
 
 export class Workspace {
 	readonly sync: Sync;
@@ -89,6 +91,7 @@ export class Workspace {
 	/** Files put in here, by hash: they can be used before the server has them. */
 	readonly uploads = new Map<string, Uint8Array>();
 	#undo = new Map<string, Y.UndoManager>();
+	readonly #steps: Steps;
 	#closed = false;
 	#release: () => void;
 	/** The first page as it is in the picture on the server; undefined = not looked at yet. */
@@ -96,6 +99,7 @@ export class Workspace {
 
 	constructor(user: string, id: string) {
 		this.sync = openDoc(user, id);
+		this.#steps = new Steps(this.sync.doc, this.#undo);
 		this.#release = holdOpen(user);
 		this.#map.observeDeep(this.#onChange);
 		this.sync.onmeta = () => void this.refresh();
@@ -163,44 +167,31 @@ export class Workspace {
 		return r.ok ? new Uint8Array(await r.arrayBuffer()) : null;
 	};
 
-	/** Changes in several files that were the last thing done here, each with how to take it back. */
-	#steps: (() => void)[] = [];
-	#stepping = false;
 	/** Changes more than the open file, as one step: Ctrl/Cmd+Z takes all of it back, as does the
 	 *  "Undo" beside what it `says`. */
-	step(run: () => void, says = '') {
-		const alone = (run: () => void) => {
-			this.#stepping = true;
-			try {
-				run();
-			} finally {
-				this.#stepping = false;
-			}
-		};
-		let undo: () => void;
-		alone(() => (undo = undoable(this.sync.doc, run)));
-		let done = false;
-		const back = () => {
-			if (done) return;
-			done = true;
-			this.#steps = this.#steps.filter((s) => s !== back);
-			toast.dismiss(id);
-			alone(undo);
-		};
-		this.#steps.push(back);
-		// (each its own: the next one must not take away the "Undo" of this one)
-		const id = `step-${++steps}`;
-		if (says) toast(says, { id, duration: 30_000, action: { label: 'Undo', onClick: back } });
+	step(run: () => void, says = '', ground?: Ground) {
+		this.#steps.add(run, says, ground);
+		// one message only: an older step can't be taken back before this one
+		if (!says) return void toast.dismiss(STEP);
+		toast(says, {
+			id: STEP,
+			duration: 30_000,
+			action: { label: 'Undo', onClick: () => this.#back() }
+		});
 	}
-	/** Takes back the last step, if nothing was written here since. */
+	#back() {
+		if (this.readOnly) return void toast('You can only read this document now');
+		return this.#steps.back();
+	}
+	/** Takes back the last step, if nothing was typed in the open file since. */
 	stepBack(): boolean {
-		const back = this.#steps.at(-1);
-		back?.();
-		return !!back;
+		if (this.readOnly || !this.#steps.next(this.open)) return false;
+		const says = this.#back();
+		if (says) toast(`Taken back: ${says}`, { id: STEP, duration: 4000, action: undefined });
+		return true;
 	}
 
 	#onChange = (events: Y.YEvent<Y.AbstractType<unknown>>[]) => {
-		if (!this.#stepping && events.some((e) => e.transaction.local)) this.#steps = [];
 		// (written here, not by somebody else)
 		for (const e of events)
 			if (e.target instanceof Y.Text && e.transaction.local) this.keep(String(e.path[0]));
@@ -256,10 +247,10 @@ export class Workspace {
 	/** Gives files other paths, and changes the paths to them in the text. False: they aren't what
 	 *  they were any more. */
 	async move(moves: { id: string; from: string; to: string }[]): Promise<boolean> {
-		const changes =
-			(await this.compiler?.steady(() =>
-				this.compiler!.moved(moves.map(({ from, to }) => ['/' + from, '/' + to]))
-			)) ?? [];
+		const answer = await this.compiler?.steady(() =>
+			this.compiler!.moved(moves.map(({ from, to }) => ['/' + from, '/' + to]))
+		);
+		const changes = answer ?? [];
 		const now = files(this.sync.doc);
 		const same = moves.every(({ id, from }) => now.find((f) => f.id === id)?.path === from);
 		const going = new Set(moves.map((m) => m.id));
@@ -278,7 +269,9 @@ export class Workspace {
 		// (a file that moves can also have paths to others in it)
 		const only = moves.length === 1 && !changes.some((c) => c.path === '/' + moves[0].from);
 		const what = only ? ` to ${nameOf(moves[0].to)}` : '';
-		this.step(run, n ? `${count(n, 'path')}${what} changed too` : '');
+		// (it may be the name that has to change for the compiler to go on)
+		const says = answer ? '' : 'The compiler doesn’t answer: paths in the text stay as they are';
+		this.step(run, n ? `${count(n, 'path')}${what} changed too` : says);
 		return true;
 	}
 

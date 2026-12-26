@@ -22,6 +22,8 @@ pub struct Named {
     /// "label" (also the key of a source) or "name".
     pub kind: &'static str,
     pub places: Vec<Target>,
+    /// So often a parameter with this name is given to a function that can't be known from the text.
+    pub loose: usize,
 }
 
 /// The text between two places becomes another one.
@@ -65,8 +67,14 @@ enum Role {
     Math,
     /// Called in a formula.
     MathCall,
-    /// `(name, …) = value`: if the value is a dictionary (it is at this byte), a key as well.
-    Key(usize),
+    /// `(name, …) = value`: if the value is a dictionary, a key as well.
+    Key(Taken),
+}
+/// What a pattern takes apart: the expression at this place, or with `each` what is in it.
+#[derive(Debug, Clone, PartialEq)]
+struct Taken {
+    at: Range<usize>,
+    each: bool,
 }
 #[derive(Debug, Clone)]
 struct Use {
@@ -86,6 +94,8 @@ struct Names<'a> {
     params: HashMap<Def, HashMap<String, Def>>,
     /// Defined by Typst or a package.
     foreign: HashSet<Def>,
+    /// The names of parameters in calls of functions that can't be known from the text.
+    loose: Vec<String>,
     /// What `import …: *` brings from outside, by the text of its source.
     stars: HashMap<String, Vec<String>>,
 }
@@ -99,6 +109,7 @@ impl<'a> Names<'a> {
             exports: HashMap::new(),
             params: HashMap::new(),
             foreign: HashSet::new(),
+            loose: vec![],
             stars,
         };
         let ids: Vec<_> = n.sources.values().map(|s| s.id()).collect();
@@ -133,17 +144,17 @@ impl<'a> Names<'a> {
         def
     }
 
-    /// The names a pattern binds; `value` is what it takes apart in a `let`.
-    fn pattern(&mut self, id: FileId, node: &LinkedNode, scopes: &mut [Scope], like: Option<Bound>, value: Option<usize>) {
+    /// The names a pattern binds; `value` is what it takes apart.
+    fn pattern(&mut self, id: FileId, node: &LinkedNode, scopes: &mut [Scope], like: Option<Bound>, value: Option<Taken>) {
         match node.kind() {
             SyntaxKind::Ident => {
                 self.define(id, node, scopes, like, Role::Plain);
             }
             SyntaxKind::Destructuring => {
                 for c in node.children() {
-                    match (c.kind(), value) {
+                    match (c.kind(), &value) {
                         (SyntaxKind::Ident, Some(v)) => {
-                            self.define(id, &c, scopes, None, Role::Key(v));
+                            self.define(id, &c, scopes, None, Role::Key(v.clone()));
                         }
                         (SyntaxKind::Named, _) => {
                             // `(key: name)`
@@ -155,7 +166,10 @@ impl<'a> Names<'a> {
                     }
                 }
             }
-            SyntaxKind::Parenthesized | SyntaxKind::Spread => {
+            SyntaxKind::Parenthesized => {
+                node.children().for_each(|c| self.pattern(id, &c, scopes, None, value.clone()));
+            }
+            SyntaxKind::Spread => {
                 node.children().for_each(|c| self.pattern(id, &c, scopes, None, None));
             }
             _ => {}
@@ -199,6 +213,20 @@ impl<'a> Names<'a> {
         (field.get().leaf_text() == "with").then(|| self.func(id, &target, scopes))?
     }
 
+    /// A function of this document, but which one can't be read from the text.
+    fn unknown(&self, callee: &LinkedNode, scopes: &[Scope]) -> bool {
+        match callee.kind() {
+            // (one that isn't bound is Typst's)
+            SyntaxKind::Ident | SyntaxKind::MathIdent => {
+                self.bound(callee, scopes).is_some_and(|b| !self.foreign.contains(&b.def))
+            }
+            SyntaxKind::FieldAccess | SyntaxKind::MathFieldAccess => {
+                access(callee).is_some_and(|(target, _)| self.unknown(&target, scopes))
+            }
+            _ => true,
+        }
+    }
+
     fn visit_all(&mut self, id: FileId, node: &LinkedNode, scopes: &mut Vec<Scope>) {
         node.children().for_each(|c| self.visit(id, &c, scopes));
     }
@@ -240,7 +268,8 @@ impl<'a> Names<'a> {
                     self.visit(id, iterable, scopes);
                 }
                 scopes.push(Scope::new());
-                head.iter().for_each(|c| self.pattern(id, c, scopes, None, None));
+                let value = tail.first().map(|v| Taken { at: v.range(), each: true });
+                head.iter().for_each(|c| self.pattern(id, c, scopes, None, value.clone()));
                 tail.iter().skip(1).for_each(|c| self.visit(id, c, scopes));
                 scopes.pop();
             }
@@ -251,8 +280,18 @@ impl<'a> Names<'a> {
                 let func =
                     self.with(id, &callee, scopes).or_else(|| self.bound(&callee, scopes)?.func);
                 let params = func.and_then(|f| self.params.get(&f)).cloned();
+                let unknown = params.is_none() && self.unknown(&callee, scopes);
                 for args in parts {
                     for arg in args.children() {
+                        // (what is spread may hold parameters of any function)
+                        if arg.kind() == SyntaxKind::Spread {
+                            walk(&arg, &mut |n| self.loose.extend(
+                                Some(n).filter(|n| n.parent_kind() == Some(SyntaxKind::Dict))
+                                    .and_then(name_of_arg).map(|n| n.get().leaf_text().to_string())
+                            ));
+                        } else if unknown {
+                            self.loose.extend(name_of_arg(&arg).map(|n| n.get().leaf_text().to_string()));
+                        }
                         if let Some(name) = name_of_arg(&arg)
                             && let Some(def) = params.as_ref().and_then(|p| p.get(name.get().leaf_text().as_str()))
                         {
@@ -268,6 +307,26 @@ impl<'a> Names<'a> {
                 value.for_each(|c| self.visit(id, &c, scopes));
             }
             SyntaxKind::ModuleImport => self.import(id, node, scopes),
+            // `(a, b) = value`
+            SyntaxKind::DestructAssignment => {
+                let parts: Vec<_> = node.children().filter(|c| !c.kind().is_trivia()).collect();
+                let value = parts.last().map(|v| Taken { at: v.range(), each: false });
+                for part in &parts {
+                    if part.kind() != SyntaxKind::Destructuring {
+                        self.visit(id, part, scopes);
+                        continue;
+                    }
+                    for c in part.children() {
+                        match (&value, c.kind()) {
+                            (Some(v), SyntaxKind::Ident) => {
+                                let def = self.bound(&c, scopes).map(|b| b.def);
+                                self.add(id, &c, def, Role::Key(v.clone()));
+                            }
+                            _ => self.visit(id, &c, scopes),
+                        }
+                    }
+                }
+            }
             _ => self.visit_all(id, node, scopes),
         }
     }
@@ -293,7 +352,7 @@ impl<'a> Names<'a> {
             let func = self.func(id, value, scopes);
             like = Some(Bound { def: (id, 0), module, func });
         }
-        self.pattern(id, first, scopes, like, value.map(|v| v.offset()));
+        self.pattern(id, first, scopes, like, value.map(|v| Taken { at: v.range(), each: false }));
     }
 
     fn closure(&mut self, id: FileId, node: &LinkedNode, scopes: &mut Vec<Scope>) {
@@ -309,13 +368,16 @@ impl<'a> Names<'a> {
             let like = Bound { def: me, module: None, func: Some(me) };
             self.define(id, name, scopes, Some(like), Role::Plain);
         }
+        // `data.map(((a, b)) => …)` takes apart what is in `data`
+        let call = node.parent().and_then(|args| args.parent()).filter(|c| c.kind() == SyntaxKind::FuncCall);
+        let data = call.and_then(|c| access(&c.children().next()?)).map(|(data, _)| Taken { at: data.range(), each: true });
         let mut named = HashMap::new();
         for p in params.iter().flat_map(|p| p.children()) {
             if let Some(name) = name_of_arg(&p) {
                 let def = self.define(id, &name, scopes, None, Role::Plain);
                 named.insert(name.get().leaf_text().to_string(), def);
             } else {
-                self.pattern(id, &p, scopes, None, None);
+                self.pattern(id, &p, scopes, None, data.clone());
             }
         }
         self.params.insert(me, named);
@@ -626,14 +688,16 @@ impl Core {
             all.into_iter().filter_map(|(id, r)| self.target_in(id, r)).collect()
         };
         if let Some((name, all)) = self.label_at(id, at) {
-            return Some(Named { name, kind: "label", places: targets(all) });
+            return Some(Named { name, kind: "label", places: targets(all), loose: 0 });
         }
         let names = Names::new(self, self.sources(), HashMap::new());
         let (def, uses) = names.at(id, at)?;
         let name = names.text(uses.first()?).to_string();
         let mut places: Vec<_> = uses.iter().map(|u| (u.id, u.range.clone())).collect();
         places.extend(names.in_docs(def, &name));
-        Some(Named { name, kind: "name", places: targets(places) })
+        let parameter = names.params.values().any(|p| p.get(&name) == Some(&def));
+        let loose = names.loose.iter().filter(|n| parameter && **n == name).count();
+        Some(Named { name, kind: "name", places: targets(places), loose })
     }
 
     /// Calls what is at a place `new` instead, wherever it is used.
@@ -670,11 +734,11 @@ impl Core {
         let plain = new.chars().count() > 1 && !new.contains(['-', '_']);
         let mut edits: Vec<Edit> = vec![];
         for u in &uses {
-            let text = match u.role {
+            let text = match &u.role {
                 Role::MathCall if !plain => return Some(Renamed::Formula),
                 Role::Math if !plain => {
                     let after = before.sources[&path_of(u.id)].text()[u.range.end..].chars().next();
-                    let end = after.is_some_and(|c| c.is_alphanumeric() || "_-.([".contains(c));
+                    let end = after.is_some_and(|c| c.is_alphanumeric() || "_-.([;".contains(c));
                     format!("#{new}{}", if end { ";" } else { "" })
                 }
                 Role::Key(value) if self.is_dict(u.id, value) => format!("{name}: {new}"),
@@ -703,20 +767,24 @@ impl Core {
         Some(changes(edits))
     }
 
-    /// Whether what is at this byte is a dictionary: known only by running it.
-    fn is_dict(&self, id: FileId, at: usize) -> bool {
+    /// Whether that is a dictionary: known only by running it.
+    fn is_dict(&self, id: FileId, Taken { at, each }: &Taken) -> bool {
         let Ok(source) = self.source(id) else { return false };
         let root = LinkedNode::new(source.root());
-        let mut node = root.leaf_at(at, typst::syntax::Side::After);
+        let mut node = root.leaf_at(at.start, typst::syntax::Side::After);
         while let Some(n) = node {
-            if n.offset() != at || n.kind() == SyntaxKind::LetBinding {
-                break;
-            }
-            if n.kind() == SyntaxKind::Dict
-                || analyze_expr(self, &n).iter().any(|(v, _)| matches!(v, Value::Dict(_)))
-                    && n.parent_kind() == Some(SyntaxKind::LetBinding)
-            {
-                return true;
+            if n.range() == *at {
+                let written = if *each {
+                    n.kind() == SyntaxKind::Array && n.children().any(|c| c.kind() == SyntaxKind::Dict)
+                } else {
+                    n.kind() == SyntaxKind::Dict
+                };
+                let dict = |v: &Value| matches!(v, Value::Dict(_));
+                return written
+                    || analyze_expr(self, &n).iter().any(|(v, _)| match v {
+                        Value::Array(a) if *each => a.iter().any(dict),
+                        v => !each && dict(v),
+                    });
             }
             node = n.parent().cloned();
         }
@@ -740,31 +808,86 @@ impl Core {
                     return;
                 }
                 let old = path_of(id);
+                // "intro" may be a key; with an ending it is a path, also for a function of one's own
+                if id.vpath().extension().is_none() && !reads(n) {
+                    return;
+                }
                 let target = now(&old);
                 // the same words may still lead there
                 if join(&new_dir, &text).is_some_and(|p| p == target) {
                     return;
                 }
-                let new = if text.starts_with('/') { target } else { relative(&new_dir, &target) };
+                let new = if text.starts_with('/') { target.clone() } else { relative(&new_dir, &target) };
                 let quoted = format!("\"{}\"", new.replace('\\', "\\\\").replace('"', "\\\""));
-                out.extend(self.change((source.id(), n.range(), quoted)));
+                // `#import "lib.typ"` is called `lib` in the text
+                let import = n.parent().and_then(|p| p.cast::<ast::ModuleImport>());
+                let called = import.filter(|i| i.imports().is_none() && i.new_name().is_none());
+                let name = called.and_then(|i| i.bare_name().ok()).filter(|_| stem(&old) != stem(&target));
+                let named = name.map_or(String::new(), |n| format!(" as {n}"));
+                out.extend(self.change((source.id(), n.range(), quoted + &named)));
             });
         }
         // a package says where it starts
         if let Ok(id) = file_id("/typst.toml")
             && let Some(File::Text(lines)) = self.files.get(&id)
         {
-            for (from, new) in moves {
-                let old = format!("\"{}\"", &from[1..]);
-                for (at, _) in lines.text().match_indices(&old) {
-                    out.extend(self.change((id, at..at + old.len(), format!("\"{}\"", &new[1..]))));
-                }
+            for (range, new) in self.in_manifest(lines.text(), &to) {
+                out.extend(self.change((id, range, format!("\"{new}\""))));
             }
         }
         out
     }
+
+    /// The paths in a `typst.toml` that change. The template's `entrypoint` is seen from its folder.
+    fn in_manifest(&self, text: &str, to: &HashMap<&str, &str>) -> Vec<(Range<usize>, String)> {
+        // every string, with its section and key
+        let (mut all, mut section, mut key, mut at) = (vec![], "", "", 0);
+        for line in text.split_inclusive('\n') {
+            if line.trim_start().starts_with('[') && !line.contains('"') && !line.contains('=') {
+                section = line.trim();
+            } else if let Some((k, _)) = line.split_once('=') {
+                key = k.trim();
+            }
+            let mut quotes = line.match_indices('"').map(|(i, _)| i);
+            while let (Some(a), Some(b)) = (quotes.next(), quotes.next()) {
+                all.push((section, key, at + a..at + b + 1, &line[a + 1..b]));
+            }
+            at += line.len();
+        }
+        let path = |s: &str| format!("/{}", s.trim_start_matches("./").trim_matches('/'));
+        let template = |k: &str| all.iter().find(|s| s.0 == "[template]" && s.1 == k);
+        let old = template("path").map(|s| path(s.3)).unwrap_or_default();
+        // the folder has another name if its first file is in one now
+        let start = template("entrypoint").map(|s| format!("{old}{}", path(s.3)));
+        let moved = start.as_deref().and_then(|s| to.get(s)).copied();
+        let rest = template("entrypoint").map(|s| path(s.3)).unwrap_or_default();
+        let folder = moved.and_then(|m| m.strip_suffix(rest.as_str())).unwrap_or(&old).to_string();
+        all.iter()
+            .filter_map(|(section, key, range, value)| {
+                let new = match (*section, *key) {
+                    ("[template]", "path") => (folder != old).then(|| folder.clone())?,
+                    ("[template]", "entrypoint") => moved?.strip_prefix(folder.as_str())?.to_string(),
+                    _ => to.get(path(value).as_str())?.to_string(),
+                };
+                let new = new.trim_start_matches('/').to_string();
+                (new != *value).then(|| (range.clone(), new))
+            })
+            .collect()
+    }
 }
 
+/// "lib" of "/a/lib.typ".
+fn stem(path: &str) -> &str {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    name.rsplit_once('.').map_or(name, |(s, _)| s)
+}
+/// Given to a function that reads a file.
+fn reads(n: &LinkedNode) -> bool {
+    const ALL: &[&str] =
+        &["image", "read", "csv", "json", "toml", "yaml", "xml", "cbor", "bibliography", "plugin", "path"];
+    let call = n.parent().and_then(|p| p.parent()).filter(|c| c.kind() == SyntaxKind::FuncCall);
+    call.and_then(|c| c.children().next()).is_some_and(|c| ALL.contains(&c.get().leaf_text().as_str()))
+}
 fn in_raw(n: &LinkedNode) -> bool {
     let call = n.parent().and_then(|p| p.parent()).filter(|c| c.kind() == SyntaxKind::FuncCall);
     call.and_then(|c| c.children().next()).is_some_and(|c| matches!(c.get().leaf_text().as_str(), "raw" | "text" | "link"))
