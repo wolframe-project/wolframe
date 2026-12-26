@@ -84,3 +84,14 @@ Typing in the thesis, 60 pages, 100 letters, median (p95) in ms, the same comput
 | Inside a call: hint shown, preview follows (`hint`) | 60 (61) | 58 (60)  |
 
 The last row is in another place of the text, so it isn't faster because of the hint.
+
+## After round 7 (2026-12-26)
+
+The same measurement, both rounds in turn on the same evening, three runs in Firefox and two in Chromium. Median of each run, in ms:
+
+|         | Firefox    | Chromium |
+| ------- | ---------- | -------- |
+| Round 6 | 77, 77, 77 | 72, 72   |
+| Round 7 | 77, 71, 77 | 73, 72   |
+
+So the 77 instead of 73 is the computer that evening, not the code. Without outline and spelling (`plain`) it is the same: 77 and 72.
