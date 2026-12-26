@@ -75,3 +75,40 @@ export function cells(html: string): { rows: Cell[][]; caption: string } | null 
 	if (rows.reduce((n, r) => n + r.length, 0) < 2) return null;
 	return { rows, caption: all[0].caption?.textContent ?? '' };
 }
+
+/** What was copied, as the cells of a table: from a website or a spreadsheet. One alone is just
+ *  text. */
+export function copied(html: string, text: string): string[][] | null {
+	const inside = (s: string) => escape(s.trim().replace(/\s+/g, ' '));
+	const found = cells(html);
+	if (found) {
+		const out: string[][] = found.rows.map(() => []);
+		found.rows.forEach((row, y) => {
+			for (const c of row) {
+				let x = 0;
+				while (out[y][x] !== undefined) x++;
+				// (merged ones: the text is in the first)
+				const rows = Math.min(c.rowspan || Infinity, out.length - y);
+				for (let j = 0; j < rows; j++)
+					for (let i = 0; i < (c.colspan ?? 1); i++) out[y + j][x + i] = '';
+				out[y][x] = inside(c.text);
+			}
+		});
+		return filled(out);
+	}
+	if (!text.includes('\t')) return null;
+	const lines = text.replace(/\r\n?/g, '\n').replace(/\n$/, '').split('\n');
+	return filled(lines.map((l) => l.split('\t').map(inside)));
+}
+const filled = (rows: string[][]) => {
+	const columns = Math.max(...rows.map((r) => r.length));
+	return rows.map((r) => Array.from({ length: columns }, (_, x) => r[x] ?? ''));
+};
+/** An empty table, without the `#`. */
+export function emptyTable(columns: number, rows: number, header: boolean): string {
+	const row = Array(columns).fill('[]').join(', ');
+	const lines = Array.from({ length: rows }, (_, y) =>
+		header && !y ? `  table.header(${row}),` : `  ${row},`
+	);
+	return `table(\n  columns: ${columns},\n${lines.join('\n')}\n)`;
+}

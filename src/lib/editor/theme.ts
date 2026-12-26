@@ -73,6 +73,17 @@ export const theme = EditorView.theme({
 	},
 	'.cm-problem-warning': { textDecorationColor: 'var(--muted-foreground)' },
 
+	'.cm-colour': {
+		display: 'inline-block',
+		width: '11px',
+		height: '11px',
+		marginRight: '5px',
+		borderRadius: '3px',
+		verticalAlign: '-1px',
+		boxShadow: 'inset 0 0 0 1px color-mix(in srgb, var(--foreground) 28%, transparent)'
+	},
+	'.cm-colour-on': { outline: '2px solid var(--ring)', outlineOffset: '1px' },
+
 	'.cm-misspelt': {
 		textDecoration: 'underline wavy oklch(0.62 0.14 250) 1px',
 		textUnderlineOffset: '4px'
@@ -168,6 +179,45 @@ export const theme = EditorView.theme({
 	'.cm-hint-text': { padding: '7px 12px 9px' },
 	'.cm-hint-text > p': { display: 'inline' },
 	'.cm-hint-text small': { marginLeft: '6px', fontSize: '12.5px', ...quiet },
+	'.cm-fix': { width: '400px', maxWidth: '90vw', overflow: 'hidden', outline: 'none' },
+	'.cm-fix-text': {
+		display: 'grid',
+		gridTemplateColumns: '14px minmax(0, 1fr)',
+		columnGap: '8px',
+		padding: '10px 13px 9px',
+		lineHeight: '1.5',
+		overflowWrap: 'anywhere'
+	},
+	'.cm-fix svg': {
+		width: '14px',
+		height: '14px',
+		marginTop: '3px',
+		fill: 'none',
+		stroke: 'var(--muted-foreground)',
+		strokeWidth: '2',
+		strokeLinecap: 'round',
+		strokeLinejoin: 'round',
+		flex: 'none'
+	},
+	'.cm-fix .cm-fix-error': { stroke: 'var(--destructive)' },
+	'.cm-fix small': { gridColumn: '2', marginTop: '2px', fontSize: '12.5px', ...quiet },
+	'.cm-fix code': { font: `12px ${mono}` },
+	'.cm-fix-all': { padding: '5px', borderTop: '1px solid var(--border)' },
+	'.cm-fix-all button': {
+		display: 'flex',
+		alignItems: 'center',
+		gap: '9px',
+		width: '100%',
+		minHeight: '32px',
+		padding: '0 10px',
+		borderRadius: '7px',
+		textAlign: 'left'
+	},
+	'.cm-fix-all svg': { marginTop: '0' },
+	'.cm-fix-all button:hover, .cm-fix-all button:focus': {
+		background: 'var(--muted)',
+		outline: 'none'
+	},
 	'.cm-name': { padding: '10px 12px', width: '330px', display: 'grid', gap: '7px' },
 	'.cm-name input': {
 		display: 'block',

@@ -1,7 +1,7 @@
 // Going back to an earlier version of a document. It is an edit like any other: the history keeps
 // what was there before, and what others type meanwhile stays.
-import { diff } from '@codemirror/merge';
 import * as Y from 'yjs';
+import { edits } from './edits.ts';
 import { files } from './project.ts';
 import type { Changed } from './server/history.ts';
 
@@ -14,28 +14,11 @@ function read(doc: Y.Doc, id: string): Entry | null {
 	return { path: e.get('path'), blob: e.get('blob'), ...(text instanceof Y.Text && { text }) };
 }
 
-/** Half an emoji can't be cut off: Yjs would replace the rest. */
-const inside = (s: string, i: number) =>
-	/[\uD800-\uDBFF]/.test(s[i - 1] ?? '') && /[\uDC00-\uDFFF]/.test(s[i] ?? '');
-
 /** Makes a text like `to`, touching only what differs: cursors in the rest stay. */
 function rewrite(text: Y.Text, to: string) {
-	const from = text.toString();
-	let end = from.length + 1;
-	for (const c of [...diff(from, to, { scanLimit: 500, timeout: 300 })].reverse()) {
-		let { fromA: a, toA: b, fromB: x, toB: y } = c;
-		if (inside(from, a) || inside(to, x)) {
-			a--;
-			x--;
-		}
-		if (inside(from, b) || inside(to, y)) {
-			b++;
-			y++;
-		}
-		b = Math.min(b, end);
-		text.delete(a, b - a);
-		text.insert(a, to.slice(x, y));
-		end = a;
+	for (const e of edits(text.toString(), to).reverse()) {
+		text.delete(e.from, e.to - e.from);
+		text.insert(e.from, e.insert);
 	}
 }
 

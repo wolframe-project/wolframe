@@ -67,6 +67,8 @@ export class Compiler {
 	#asked = new Map<number, (r: Reply) => void>();
 	#id = 0;
 	#version = 0;
+	/** The one `problems` belong to. */
+	#checked = -1;
 	#compiling = false;
 	/** This worker has compiled at least once. */
 	#compiled = false;
@@ -177,6 +179,15 @@ export class Compiler {
 				ok(r.error !== undefined || version !== this.#version ? null : ((r.value as T) ?? null))
 			)
 		);
+	}
+
+	/** Grows with every change: an answer belongs to the text of its version. */
+	get version() {
+		return this.#version;
+	}
+	/** `problems` are those of the text as it is now. */
+	get fresh() {
+		return this.#checked === this.#version;
 	}
 
 	/** Asks again if the text has changed before the answer: null then only means that there is none. */
@@ -332,7 +343,10 @@ export class Compiler {
 				}
 				this.#learn();
 				// (their places are those of an older text otherwise)
-				if (version === this.#version) this.problems = [...diagnostics, ...this.#trashed(trash)];
+				if (version === this.#version) {
+					this.#checked = version;
+					this.problems = [...diagnostics, ...this.#trashed(trash)];
+				}
 			}
 			if (version !== this.#version) return this.#compile();
 			if (this.#loading.size) return;
@@ -492,6 +506,8 @@ export class Compiler {
 		this.#ask<Formatted>('format', path, from, to);
 	colours = (path: string, from: number, to: number) =>
 		this.#ask<Colour[]>('colours', path, from, to);
+	/** The names of colours that mean Typst's in this file. */
+	colourNames = (path: string) => this.#ask<string[]>('colourNames', path);
 	/** The innermost table around a place. */
 	table = (path: string, pos: number) => this.#ask<Looked>('table', path, pos);
 	tableEdit = (path: string, pos: number, op: TableOp) =>

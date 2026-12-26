@@ -71,6 +71,15 @@ export class Here {
 		const by = new Map(tabs.map((t) => [t.user, t]));
 		return [...by.values()].map(({ user, display, color }) => ({ user, display, color }));
 	}
+	/** Where the others are in a text. */
+	at(text: Y.Text): { display: string; color: number; pos: number }[] {
+		this.#subscribe();
+		return [...this.#tabs.values()].flatMap(({ n, display, color }) => {
+			const head = this.#states.get(n)?.cursor?.head;
+			const at = head && Y.createAbsolutePositionFromRelativePosition(head, this.doc);
+			return at && at.type === text ? [{ display, color, pos: at.index }] : [];
+		});
+	}
 	get alone() {
 		return !this.#tabs.size;
 	}

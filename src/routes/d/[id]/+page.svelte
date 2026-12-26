@@ -16,6 +16,7 @@
 	import Preview from '#lib/components/Preview.svelte';
 	import Problems from '#lib/components/Problems.svelte';
 	import Sources from '#lib/components/Sources.svelte';
+	import TableEditor from '#lib/components/TableEditor.svelte';
 	import Tabs from '#lib/components/Tabs.svelte';
 	import TopBar from '#lib/components/TopBar.svelte';
 	import { mac } from '#lib/keys.ts';
@@ -178,7 +179,7 @@
 		const letter = e.key.toLowerCase();
 		const field = /^(INPUT|TEXTAREA)$/.test((e.target as HTMLElement).tagName);
 		if (letter === 'f' && e.shiftKey) findAll();
-		else if (letter !== 'z' || e.shiftKey || field || !ws.stepBack()) return;
+		else if (letter !== 'z' || e.shiftKey || field || ws.table || !ws.stepBack()) return;
 		e.preventDefault();
 		e.stopPropagation();
 	}
@@ -230,6 +231,7 @@
 					<div class="relative min-h-0 flex-1">
 						<Editor {ws} />
 						{#if other}<FileView {ws} path={other.path} hash={other.blob!} />{/if}
+						{#if ws.table}{#key ws.table}<TableEditor {ws} t={ws.table} />{/key}{/if}
 					</div>
 					<Problems {ws} />
 				</main>

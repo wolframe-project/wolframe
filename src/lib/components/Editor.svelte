@@ -5,11 +5,17 @@
 	import { stateFor } from '#lib/editor/index.ts';
 	import { pasting } from '#lib/editor/paste.ts';
 	import { marks, ranges } from '#lib/editor/marks.ts';
+	import { colouring, type Picked } from '#lib/editor/colours.ts';
+	import { fixing } from '#lib/editor/fixing.ts';
+	import { format } from '#lib/editor/format.ts';
+	import { menu, type Clicked } from '#lib/editor/menu.ts';
 	import { naming } from '#lib/editor/naming.ts';
-	import { spelling, type Misspelt } from '#lib/editor/spelling.ts';
+	import { spelling } from '#lib/editor/spelling.ts';
 	import { showProblems, typst } from '#lib/editor/typst.ts';
 	import { prefs } from '#lib/prefs.svelte.ts';
-	import SpellMenu from './SpellMenu.svelte';
+	import ColourField from './ColourField.svelte';
+	import InsertTable from './InsertTable.svelte';
+	import TextMenu from './TextMenu.svelte';
 	import type { Workspace } from '#lib/workspace.svelte.ts';
 
 	let { ws }: { ws: Workspace } = $props();
@@ -24,7 +30,8 @@
 
 	/** What was found in all files. */
 	const found = marks();
-	let word = $state.raw<Misspelt | null>(null);
+	let clicked = $state.raw<Clicked | null>(null);
+	let picked = $state.raw<Picked | null>(null);
 	let again: ((view: EditorView) => void) | undefined;
 
 	const file = $derived(ws.file);
@@ -54,12 +61,7 @@
 			left.set(current.id, { head: v.state.selection.main.head, top: v.scrollDOM.scrollTop });
 		current = { id, path };
 		ws.lastText = id;
-		const spell = spelling(
-			compiler,
-			path,
-			() => prefs.spelling && !readOnly,
-			(at) => (word = at)
-		);
+		const spell = spelling(compiler, path, () => prefs.spelling && !readOnly);
 		again = path.endsWith('.typ') ? spell.again : undefined;
 		const typ = () => [
 			EditorView.updateListener.of((u) => {
@@ -75,7 +77,19 @@
 				(...a) => ws.cite(...a)
 			),
 			pasting(ws, compiler, id, text, () => (ws.undoOf(text, id).lastChange = Date.now())),
-			spell.extension
+			spell.extension,
+			fixing(ws),
+			colouring(compiler, path, (colour) => (picked = colour)),
+			menu((at) => (clicked = at)),
+			EditorView.domEventHandlers({
+				keydown(e) {
+					// (on a Mac the key itself is a letter with Alt)
+					if (!e.shiftKey || !e.altKey || e.metaKey || e.ctrlKey || e.keyCode !== 70) return false;
+					e.preventDefault();
+					void format(ws);
+					return true;
+				}
+			})
 		];
 		const select = () => {
 			const ranges = v.state.selection.ranges.map((r): [number, number] => [r.from, r.to]);
@@ -138,4 +152,8 @@
 </script>
 
 <div bind:this={box} class="h-full min-h-0"></div>
-<SpellMenu {ws} {word} close={() => (word = null)} />
+<TextMenu {ws} at={clicked} close={() => (clicked = null)} />
+{#key picked}
+	{#if picked}<ColourField {ws} {picked} close={() => (picked = null)} />{/if}
+{/key}
+{#if ws.inserting}<InsertTable {ws} at={ws.inserting} />{/if}

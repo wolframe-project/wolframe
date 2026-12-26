@@ -56,12 +56,21 @@ const colouring = (compiler: Compiler, path: string) =>
 
 export function showProblems(view: EditorView, path: string, all: Diagnostic[]) {
 	const here = all.filter((p) => p.path === path);
-	const marks = here.map(({ from, to, severity }) => ({
-		from,
-		to: Math.max(to, from + 1),
-		class: `cm-problem cm-problem-${severity}`
+	const marks = here.map((p) => ({
+		from: p.from,
+		to: Math.max(p.to, p.from + 1),
+		class: `cm-problem cm-problem-${p.severity}`,
+		what: p
 	}));
 	view.dispatch({ effects: problems.set.of(ranges(view.state.doc.length, marks)) });
+}
+/** The problems that are marked there, the smallest first. */
+export function problemsAt(state: EditorState, from: number, to = from): Diagnostic[] {
+	const all: { size: number; p: Diagnostic }[] = [];
+	state.field(problems.field, false)?.between(from, to, (from, to, d) => {
+		all.push({ size: to - from, p: d.spec.what });
+	});
+	return all.sort((a, b) => a.size - b.size).map(({ p }) => p);
 }
 
 // ---- completion ----

@@ -125,6 +125,10 @@ impl WasmCore {
     pub fn colours(&self, path: &str, from: usize, to: usize) -> JsValue {
         js(&self.0.colours(path, from, to))
     }
+    #[wasm_bindgen(js_name = colourNames)]
+    pub fn colour_names(&self, path: &str) -> JsValue {
+        js(&self.0.colour_names(path))
+    }
     pub fn table(&self, path: &str, pos: usize) -> JsValue {
         js(&self.0.table(path, pos))
     }

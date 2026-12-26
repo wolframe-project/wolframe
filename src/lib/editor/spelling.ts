@@ -54,45 +54,22 @@ const looking = (compiler: Compiler, path: string, on: () => boolean) =>
 	);
 
 /** The marked word at a place. */
-function wordAt(view: EditorView, pos: number) {
+export function wordAt(view: EditorView, pos: number) {
 	let found: { from: number; to: number } | null = null;
-	view.state.field(wrong.field).between(pos, pos, (from, to) => {
+	view.state.field(wrong.field, false)?.between(pos, pos, (from, to) => {
 		found = { from, to };
 	});
 	return found as { from: number; to: number } | null;
 }
 
-export type Misspelt = { from: number; to: number; x: number; y: number };
-
 export function spelling(
 	compiler: Compiler,
 	path: string,
-	on: () => boolean,
-	/** A right click on a marked word. */
-	ask: (word: Misspelt) => void
+	on: () => boolean
 ): { extension: Extension; again: (view: EditorView) => void } {
 	const plugin = looking(compiler, path, on);
 	return {
-		extension: [
-			wrong.field,
-			plugin,
-			EditorView.domEventHandlers({
-				contextmenu(e, view) {
-					if (view.state.readOnly || e.shiftKey) return false;
-					// (the key for the menu has no place)
-					const mouse = e.button === 2 || e.ctrlKey;
-					const pos = mouse
-						? view.posAtCoords({ x: e.clientX, y: e.clientY })
-						: view.state.selection.main.head;
-					const word = pos === null ? null : wordAt(view, pos);
-					const end = word && view.coordsAtPos(word.from, 1);
-					if (!word || !end) return false;
-					e.preventDefault();
-					ask({ ...word, x: end.left, y: end.bottom });
-					return true;
-				}
-			})
-		],
+		extension: [wrong.field, plugin],
 		/** The words of the document or the dictionaries have changed. */
 		again: (view) => void view.plugin(plugin)?.look()
 	};

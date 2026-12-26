@@ -4,8 +4,12 @@
 	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import type { Diagnostic } from '#lib/core/types.ts';
+	import { actions } from '#lib/editor/fixing.ts';
 	import type { Workspace } from '#lib/workspace.svelte.ts';
+	import MoreMenu from './app/MoreMenu.svelte';
+	import Said from './app/Said.svelte';
 	import { Button } from './ui/button/index.ts';
+	import * as Menu from './ui/dropdown-menu/index.ts';
 
 	let { ws }: { ws: Workspace } = $props();
 
@@ -18,6 +22,7 @@
 	const errors = $derived(all.filter((p) => p.severity === 'error').length);
 	const count = (n: number, what: string) => `${n} ${what}${n === 1 ? '' : 's'}`;
 
+	const show = (p: Diagnostic) => p.path && ws.goto(p.path, p.from);
 	function where(p: Diagnostic) {
 		if (!p.path) return '';
 		const text = ws.files.find((f) => '/' + f.path === p.path)?.text;
@@ -25,6 +30,10 @@
 		return `${p.path.slice(1)}:${text.toString().slice(0, p.from).split('\n').length}`;
 	}
 </script>
+
+{#snippet place(p: Diagnostic)}
+	<span class="font-mono text-xs text-muted-foreground">{where(p)}</span>
+{/snippet}
 
 {#if all.length}
 	<section class="flex max-h-2/5 shrink-0 flex-col border-t text-[13px]" aria-label="Problems">
@@ -45,10 +54,11 @@
 		{#if open}
 			<div class="min-h-0 overflow-auto">
 				{#each all as p, i (i)}
+					{const all = $derived(actions(ws, p))}
 					<div class="flex items-center border-t hover:bg-muted">
 						<button
 							class="flex min-w-0 flex-1 items-baseline gap-2.5 px-4 py-1.75 text-left"
-							onclick={() => p.path && ws.goto(p.path, p.from)}
+							onclick={() => show(p)}
 						>
 							{#if p.severity === 'error'}
 								<CircleX class="size-3.5 shrink-0 translate-y-0.5 text-destructive" />
@@ -56,13 +66,38 @@
 									class="size-3.5 shrink-0 translate-y-0.5 text-muted-foreground"
 								/>{/if}
 							<span class="min-w-0 flex-1 wrap-anywhere">
-								{p.message}
+								<Said text={p.message} />
 								{#each p.hints as hint, i (i)}
-									<span class="block text-muted-foreground">{hint}</span>
+									<span class="block text-muted-foreground"><Said text={hint} /></span>
 								{/each}
 							</span>
-							<span class="font-mono text-xs text-muted-foreground">{where(p)}</span>
+							{#if !all.length}{@render place(p)}{/if}
 						</button>
+						{#if all.length > 1}
+							<MoreMenu
+								title="Fix"
+								label="Fix: {p.message}"
+								text="Fix"
+								class="h-7 border border-line2 bg-background px-2.5 text-[12.5px]"
+							>
+								{#each all as { label, run } (label)}
+									<Menu.Item onSelect={run}><span><Said text={label} /></span></Menu.Item>
+								{/each}
+							</MoreMenu>
+						{:else if all.length}
+							<Button
+								variant="outline"
+								class="h-7 px-2.5 text-[12.5px] whitespace-pre"
+								onclick={all[0].run}
+							>
+								<Said text={all[0].label} />
+							</Button>
+						{/if}
+						{#if all.length}
+							<button class="min-w-19 px-4 text-right" tabindex="-1" onclick={() => show(p)}>
+								{@render place(p)}
+							</button>
+						{/if}
 						{#if p.restore}
 							<Button variant="outline" class="mr-4" onclick={() => ws.restorePackage(p.restore!)}>
 								Restore

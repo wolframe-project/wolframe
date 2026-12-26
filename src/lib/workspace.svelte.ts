@@ -8,7 +8,8 @@ import { api, attempt, count, LIBRARY } from './api.ts';
 import { withPackages } from './bundle.ts';
 import { openCore, type Compiler } from './core/client.svelte.ts';
 import type { Place } from './core/types.ts';
-import { spotAt, type Spot } from './editor/spot.ts';
+import type { Edit } from './edits.ts';
+import { placeOf, spotAt, type Spot } from './editor/spot.ts';
 import { nearest } from './package.ts';
 import { files, guessMain, rename, type FileEntry } from './project.ts';
 import type { DocInfo } from './server/docs.ts';
@@ -17,6 +18,7 @@ import { firstPage } from './picture.ts';
 import { holdOpen } from './signout.ts';
 import { openDoc, type Sync } from './sync.ts';
 import { Steps, type Ground } from './steps.ts';
+import { TableEditing, WHY } from './table.svelte.ts';
 import * as tabs from './tabs.ts';
 import { nameOf } from './tree.ts';
 import { unzip, zip, type Packed } from './zip.ts';
@@ -77,6 +79,11 @@ export class Workspace {
 	found = $state.raw<Found[]>([]);
 	/** Asks for a source, to be cited at this place. */
 	citing = $state.raw<Citing | null>(null);
+
+	/** The table that is open in its window. */
+	table = $state.raw<TableEditing | null>(null);
+	/** A new one is to be put there; the place of the cursor on the screen. */
+	inserting = $state.raw<{ spot: Spot; x: number; y: number } | null>(null);
 
 	/** It has a `typst.toml`: other documents can import it. */
 	isPackage = $derived(this.files.some((f) => f.path === 'typst.toml'));
@@ -189,6 +196,43 @@ export class Workspace {
 		const says = this.#back();
 		if (says) toast(`Taken back: ${says}`, { id: STEP, duration: 4000, action: undefined });
 		return true;
+	}
+
+	/** Changes the open file, as one step of its own. */
+	change(changes: Edit[], what: string) {
+		const { file, view } = this;
+		if (!file?.text || !view || this.readOnly) return;
+		const undo = this.undoOf(file.text, file.id);
+		undo.stopCapturing();
+		view.dispatch({ changes, userEvent: `input.${what}` });
+		undo.stopCapturing();
+	}
+
+	/** Opens the table around a place (the cursor) in its window. */
+	async editTable(pos?: number) {
+		const { file, view, compiler } = this;
+		if (!file?.text || !view || !compiler || this.readOnly || !file.path.endsWith('.typ')) return;
+		const spot = spotAt(file.text, pos ?? view.state.selection.main.head);
+		const at = () => placeOf(this.sync.doc, spot).from;
+		const found = await compiler.steady(() => compiler.table('/' + file.path, at()));
+		if (this.file?.text !== file.text || this.readOnly) return;
+		if (!found) return void toast('There is no table at the cursor', { id: 'table' });
+		if ('no' in found) return void toast(WHY[found.no], { id: 'table' });
+		this.closeTable();
+		this.table = new TableEditing(this, compiler, file, found.table, at());
+	}
+	closeTable() {
+		this.table?.close();
+		this.table = null;
+	}
+	/** Asks how large a new table should be, at the cursor. */
+	insertTable() {
+		const { file, view } = this;
+		if (!file?.text || !view || this.readOnly || !file.path.endsWith('.typ')) return;
+		const { head } = view.state.selection.main;
+		view.dispatch({ selection: { anchor: head }, scrollIntoView: true });
+		const box = view.coordsAtPos(head) ?? view.dom.getBoundingClientRect();
+		this.inserting = { spot: spotAt(file.text, head), x: box.left, y: box.bottom };
 	}
 
 	#onChange = (events: Y.YEvent<Y.AbstractType<unknown>>[]) => {
@@ -385,6 +429,7 @@ export class Workspace {
 	}
 
 	async close() {
+		this.closeTable();
 		this.#closed = true;
 		clearTimeout(this.#wait);
 		this.#wait = undefined;

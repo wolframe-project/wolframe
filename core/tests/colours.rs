@@ -63,3 +63,11 @@ fn only_what_is_asked_for() {
     assert_eq!(c.colours("/main.typ", 0, many.len()).len(), 1000);
     assert!(t.elapsed().as_millis() < 300, "{:?}", t.elapsed());
 }
+#[test]
+fn free_names() {
+    let c = core(&[("/main.typ", "#let red = 1\n#import \"lib.typ\": *\n"), ("/lib.typ", "#let navy = 2")]);
+    let names = c.colour_names("/main.typ");
+    assert_eq!(names.len(), 16);
+    assert!(!names.iter().any(|n| n == "red" || n == "navy"));
+    assert_eq!(c.colour_names("/lib.typ").len(), 17);
+}

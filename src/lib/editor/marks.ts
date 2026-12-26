@@ -21,14 +21,18 @@ export function marks() {
  *  the mark too. */
 export function ranges(
 	length: number,
-	all: { from: number; to: number; class: string }[],
+	/** `what` can be read from the mark again (`spec.what`). */
+	all: { from: number; to: number; class: string; what?: unknown }[],
 	grows = true
 ) {
 	const out: Range<Decoration>[] = [];
-	for (const { from, to, class: name } of all)
+	for (const { from, to, class: name, what } of all)
 		if (from < Math.min(to, length))
 			out.push(
-				Decoration.mark({ class: name, inclusiveEnd: grows }).range(from, Math.min(to, length))
+				Decoration.mark({ class: name, inclusiveEnd: grows, what }).range(
+					from,
+					Math.min(to, length)
+				)
 			);
 	return Decoration.set(out, true);
 }

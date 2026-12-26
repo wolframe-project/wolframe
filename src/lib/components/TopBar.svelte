@@ -16,6 +16,8 @@
 	import Search from '@lucide/svelte/icons/search';
 	import Settings2 from '@lucide/svelte/icons/settings-2';
 	import SpellCheck from '@lucide/svelte/icons/spell-check';
+	import Table2 from '@lucide/svelte/icons/table-2';
+	import TextAlignStart from '@lucide/svelte/icons/text-align-start';
 	import TextQuote from '@lucide/svelte/icons/text-quote';
 	import UserPlus from '@lucide/svelte/icons/user-plus';
 	import WifiOff from '@lucide/svelte/icons/wifi-off';
@@ -24,6 +26,8 @@
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { api, attempt, download, fileName, signIn } from '#lib/api.ts';
+	import { format } from '#lib/editor/format.ts';
+	import { inTable } from '#lib/editor/intable.ts';
 	import { leave } from '#lib/people.ts';
 	import { prefs, remember } from '#lib/prefs.svelte.ts';
 	import type { Workspace } from '#lib/workspace.svelte.ts';
@@ -155,6 +159,15 @@
 		command(`Make a copy${team && !putTeam ? ' of my own' : ''}`, Copy, copy),
 		command('Document settings…', Settings2, () => (settings = true))
 	]);
+	const tools = () => {
+		const { view, selection } = ws;
+		const here = selection && view && inTable(view.state.doc.toString(), selection.ranges[0][0]);
+		return [
+			command('Format this file', TextAlignStart, () => void format(ws, true)),
+			...(here ? [command('Edit table…', Table2, () => void ws.editTable())] : []),
+			command('Insert a table…', Table2, () => ws.insertTable())
+		];
+	};
 	const commands = $derived.by(() => {
 		const zipAt = inMenu.findIndex((c) => c.Icon === (Archive as Component)) + 1;
 		const seen = (on: boolean) => (on ? 'Hide' : 'Show');
@@ -164,6 +177,7 @@
 			...(canShare ? [command('Share…', UserPlus, () => (sharing = true))] : []),
 			command('Find in all files', Search, findAll),
 			...(ws.readOnly ? [] : [command('Find a source…', TextQuote, () => ws.cite())]),
+			...(ws.readOnly || !ws.file?.path.endsWith('.typ') ? [] : tools()),
 			command(`${seen(list)} the file list`, PanelLeft, toggleList),
 			command(`${seen(prefs.preview)} the preview`, PanelRight, () =>
 				remember({ preview: !prefs.preview })

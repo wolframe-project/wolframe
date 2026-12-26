@@ -92,6 +92,7 @@ const ops = {
 	suggest: (word: string) => core.suggest(word),
 	format: (path: string, from: number, to: number) => core.format(path, from, to),
 	colours: (path: string, from: number, to: number) => core.colours(path, from, to),
+	colourNames: (path: string) => core.colourNames(path),
 	table: (path: string, pos: number) => core.table(path, pos),
 	tableEdit: (path: string, pos: number, op: TableOp) => core.tableEdit(path, pos, op),
 	copiedCells: (text: string) => core.copiedCells(text),

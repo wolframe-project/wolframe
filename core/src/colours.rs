@@ -51,6 +51,16 @@ impl Core {
         .collect()
     }
 
+    /// The names of colours that mean Typst's in this file.
+    pub fn colour_names(&self, path: &str) -> Vec<String> {
+        let file = file_id(path).ok().and_then(|id| self.files.get(&id));
+        let Some(File::Typst(source)) = file else { return vec![] };
+        let own = self.bound_in(&LinkedNode::new(source.root()));
+        let all = self.library.global.scope().iter();
+        let colours = all.filter(|(_, b)| matches!(b.read(), Value::Color(_)));
+        colours.map(|(name, _)| name.to_string()).filter(|name| !own.contains(name)).collect()
+    }
+
     fn find_colours(
         &self,
         node: &LinkedNode,
