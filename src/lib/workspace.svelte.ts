@@ -1,6 +1,6 @@
 // One open document: its text, its compiler, which file is open, and jumps between the panes.
 import type { EditorView } from '@codemirror/view';
-import { tick } from 'svelte';
+import { tick, untrack } from 'svelte';
 import * as Y from 'yjs';
 import { toast } from 'svelte-sonner';
 import { api, attempt, LIBRARY } from './api.ts';
@@ -14,6 +14,7 @@ import type { OwnPackage, Status } from './server/own.ts';
 import { firstPage } from './picture.ts';
 import { holdOpen } from './signout.ts';
 import { openDoc, type Sync } from './sync.ts';
+import * as tabs from './tabs.ts';
 import { unzip, zip, type Packed } from './zip.ts';
 
 /** The files of a package of our own (`markus/sheet`), null if it can't be had. */
@@ -35,12 +36,14 @@ export class Workspace {
 	/** Null until the server has answered. */
 	info = $state.raw<DocInfo | null>(null);
 	files = $state.raw<FileEntry[]>([]);
-	/** The id of the open file. */
-	open = $state('');
+	#open = $state('');
+	tabs = $state.raw(tabs.none);
 	/** Where the editor should go; a new object each time. */
 	spot = $state.raw<{ at: number } | null>(null);
 	/** Where the preview should go. */
 	place = $state.raw<Place[] | null>(null);
+	/** Where the cursor is; the preview only moves if that can't be seen. */
+	follow = $state.raw<Place[] | null>(null);
 
 	main = $derived.by(() => {
 		const main = this.files.find((f) => f.id === this.info?.main);
@@ -75,6 +78,40 @@ export class Workspace {
 		this.sync.onmeta = () => void this.refresh();
 		void this.refresh();
 	}
+	/** The id of the open file. Setting it opens a tab. */
+	get open() {
+		return this.#open;
+	}
+	set open(id: string) {
+		this.#open = id;
+		if (id)
+			this.#setTabs(
+				tabs.opened(
+					untrack(() => this.tabs),
+					id
+				)
+			);
+	}
+	#setTabs(to: tabs.Tabs) {
+		if (to === untrack(() => this.tabs)) return;
+		this.tabs = to;
+		tabs.save(this.sync.id, to);
+	}
+	/** Its tab stays when another file is opened. */
+	keep = (id: string) =>
+		this.#setTabs(
+			tabs.kept(
+				untrack(() => this.tabs),
+				id
+			)
+		);
+	shut(id: string) {
+		this.#setTabs(tabs.closed(this.tabs, id));
+		if (!this.tabs.list.includes(this.open)) this.open = tabs.last(this.tabs);
+	}
+	shutOthers = () => this.#setTabs(tabs.others(this.tabs, this.open));
+	moveTab = (id: string, to: string) => this.#setTabs(tabs.moved(this.tabs, id, to));
+
 	get #map() {
 		return this.sync.doc.getMap('files');
 	}
@@ -83,7 +120,10 @@ export class Workspace {
 	start() {
 		if (this.compiler || this.#closed) return;
 		this.files = files(this.sync.doc);
+		const old = tabs.only(tabs.load(this.sync.id), new Set(this.files.map((f) => f.id)));
+		this.tabs = old;
 		this.open ||= this.main;
+		if (old.list.length < 2) this.keep(this.open);
 		this.compiler = openCore(this.sync.doc, () => this.main, this.blob, this.sync.id);
 	}
 	async refresh() {
@@ -101,10 +141,15 @@ export class Workspace {
 	};
 
 	#onChange = (events: Y.YEvent<Y.AbstractType<unknown>>[]) => {
+		// (written here, not by somebody else)
+		for (const e of events)
+			if (e.target instanceof Y.Text && e.transaction.local) this.keep(String(e.path[0]));
 		if (events.every((e) => e.target instanceof Y.Text)) return;
 		this.files = files(this.sync.doc);
+		const left = tabs.only(this.tabs, new Set(this.files.map((f) => f.id)));
+		this.#setTabs(left);
 		// the open one was deleted
-		if (this.open && !this.file) this.open = this.main;
+		if (this.open && !this.file) this.open = tabs.last(left) || this.main;
 	};
 
 	async setMeta(change: { title?: string; main?: string }) {
@@ -212,13 +257,29 @@ export class Workspace {
 	}
 	/** Shows a place of the open file in the preview. */
 	async reveal(pos: number) {
-		if (!this.file) return;
-		const places = await this.compiler?.fromCursor('/' + this.file.path, pos);
+		const places = await this.#places(pos);
 		if (places?.length) this.place = places;
+	}
+	#places = async (pos: number) =>
+		this.file && this.compiler?.fromCursor('/' + this.file.path, pos);
+
+	#wait: ReturnType<typeof setTimeout> | undefined;
+	/** The cursor moved: shows its place in the preview after a pause. */
+	moved() {
+		clearTimeout(this.#wait);
+		const wait = (this.#wait = setTimeout(async () => {
+			await this.compiler?.idle();
+			const head = this.view?.state.selection.main.head;
+			if (wait !== this.#wait || head === undefined || !this.file?.text) return;
+			const places = await this.#places(head);
+			if (wait === this.#wait && places?.length) this.follow = places;
+		}, 250));
 	}
 
 	async close() {
 		this.#closed = true;
+		clearTimeout(this.#wait);
+		this.#wait = undefined;
 		this.#map.unobserveDeep(this.#onChange);
 		await Promise.race([
 			this.sendPicture().catch(() => {}),

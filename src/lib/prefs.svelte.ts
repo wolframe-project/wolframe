@@ -7,6 +7,8 @@ const standard = {
 	filesWidth: 240,
 	/** Share of the window. */
 	previewWidth: 0.41,
+	/** The preview shows where the cursor is. */
+	follow: false,
 	/** Pages are dark too while the app is dark. */
 	darkPages: false,
 	sort: 'edited' as 'edited' | 'title'

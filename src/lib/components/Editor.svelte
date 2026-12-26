@@ -4,6 +4,7 @@
 	import { stateFor } from '#lib/editor/index.ts';
 	import { pasting } from '#lib/editor/paste.ts';
 	import { showProblems, typst } from '#lib/editor/typst.ts';
+	import { prefs } from '#lib/prefs.svelte.ts';
 	import type { Workspace } from '#lib/workspace.svelte.ts';
 
 	let { ws }: { ws: Workspace } = $props();
@@ -43,6 +44,12 @@
 				reveal: (pos) => void ws.reveal(pos),
 				extra: path.endsWith('.typ')
 					? [
+							EditorView.updateListener.of((u) => {
+								const typed = u.transactions.some(
+									(tr) => tr.isUserEvent('input') || tr.isUserEvent('delete')
+								);
+								if (prefs.follow && prefs.preview && (u.selectionSet || typed)) ws.moved();
+							}),
 							typst(compiler, path, (...a) => ws.goto(...a)),
 							pasting(
 								ws,

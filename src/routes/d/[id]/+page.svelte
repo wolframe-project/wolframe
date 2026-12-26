@@ -13,6 +13,7 @@
 	import FileView from '#lib/components/FileView.svelte';
 	import Preview from '#lib/components/Preview.svelte';
 	import Problems from '#lib/components/Problems.svelte';
+	import Tabs from '#lib/components/Tabs.svelte';
 	import TopBar from '#lib/components/TopBar.svelte';
 	import { prefs, remember } from '#lib/prefs.svelte.ts';
 	import { Workspace } from '#lib/workspace.svelte.ts';
@@ -149,6 +150,8 @@
 	);
 	const other = $derived(ws?.file?.blob ? ws.file : null);
 
+	const toggle = () => (narrow ? (drawer = !drawer) : remember({ files: !prefs.files }));
+
 	/** For the browser tests. */
 	const expose = (w: Workspace) => (el: HTMLElement) => void Object.assign(el, { workspace: w });
 </script>
@@ -158,12 +161,7 @@
 {#if ws}
 	{#key ws}
 		<div data-workspace {@attach expose(ws)} class="flex h-dvh min-h-0 flex-col">
-			<TopBar
-				{ws}
-				narrow={narrow || !prefs.files}
-				showFiles={() => (narrow ? (drawer = !drawer) : remember({ files: true }))}
-				{keep}
-			/>
+			<TopBar {ws} {narrow} list={files || drawer} toggleList={toggle} {keep} />
 			<div class="relative flex min-h-0 flex-1">
 				{#if files}
 					<div class="shrink-0" style="width: {left}px"><FileList {ws} /></div>
@@ -184,6 +182,7 @@
 					<div class="absolute inset-y-0 left-0 z-10 w-60 shadow-panel"><FileList {ws} /></div>
 				{/if}
 				<main class="flex min-w-0 flex-1 flex-col">
+					<Tabs {ws} list={files || drawer} {toggle} />
 					<div class="relative min-h-0 flex-1">
 						<Editor {ws} />
 						{#if other}<FileView {ws} path={other.path} hash={other.blob!} />{/if}

@@ -1,7 +1,8 @@
 // Documentation as elements. It is written by co-writers and packages: only ever put in as text.
+import { mac } from '../keys.ts';
 import type { Block, Doc, Inline, Param, Target } from '../core/types.ts';
 
-const KEY = /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? '') ? 'Cmd' : 'Ctrl';
+const KEY = mac ? 'Cmd' : 'Ctrl';
 
 type Goto = (path: string, at: number, word: string) => void;
 

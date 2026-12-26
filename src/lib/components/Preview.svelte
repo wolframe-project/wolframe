@@ -1,7 +1,9 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
+	import LocateFixed from '@lucide/svelte/icons/locate-fixed';
 	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
 	import { names } from '#lib/people.ts';
+	import { prefs, remember } from '#lib/prefs.svelte.ts';
 	import Page from './Page.svelte';
 	import type { Compiler } from '#lib/core/client.svelte.ts';
 	import type { Place } from '#lib/core/types.ts';
@@ -16,6 +18,9 @@
 		ws: {
 			compiler: Compiler | null;
 			place: Place[] | null;
+			/** Only where there is a cursor. */
+			follow?: Place[] | null;
+			moved?: () => void;
 			goto: (path: string, at: number) => void;
 		};
 		dark?: boolean;
@@ -66,15 +71,27 @@
 	}
 	const percent = $derived(Math.round((scale / (96 / 72)) * 100));
 
+	function show(places: Place[]) {
+		// the same source can be in several places: the one closest to what is shown
+		const far = (p: number) => Math.abs(p - current);
+		const p = places.reduce((a, b) => (far(b.page) < far(a.page) ? b : a));
+		if (tops[p.page] === undefined) return;
+		box.scrollTo({ top: tops[p.page] + p.y * scale - height / 3 });
+	}
 	$effect(() => {
 		const places = ws.place;
+		if (places) untrack(() => show(places));
+	});
+	$effect(() => {
+		const places = ws.follow;
 		if (!places) return;
 		untrack(() => {
-			// the same source can be in several places: the one closest to what is shown
-			const far = (p: number) => Math.abs(p - current);
-			const p = places.reduce((a, b) => (far(b.page) < far(a.page) ? b : a));
-			if (tops[p.page] === undefined) return;
-			box.scrollTo({ top: tops[p.page] + p.y * scale - height / 3 });
+			// (the bar at the bottom covers some of it)
+			const seen = places.some((p) => {
+				const y = (tops[p.page] ?? -1e9) + p.y * scale - top;
+				return y > 20 && y < height - 70;
+			});
+			if (!seen) show(places);
 		});
 	});
 
@@ -161,6 +178,21 @@
 				{zoom === null ? 'Fit width' : `${percent} %`}
 			</button>
 			<button class="zoom" aria-label="Larger" onclick={() => setZoom(scale * 1.2)}>+</button>
+			{#if ws.moved}
+				<i class="h-4 w-px bg-line2"></i>
+				<button
+					class="zoom ml-1"
+					title="Follow the cursor"
+					aria-label="Follow the cursor"
+					aria-pressed={prefs.follow}
+					onclick={() => {
+						remember({ follow: !prefs.follow });
+						if (prefs.follow) ws.moved!();
+					}}
+				>
+					<LocateFixed class="size-3.75" />
+				</button>
+			{/if}
 		</div>
 	{/if}
 </section>
@@ -186,7 +218,8 @@
 		padding: 0 8px;
 		border-radius: 6px;
 	}
-	.zoom:hover {
+	.zoom:hover,
+	.zoom[aria-pressed='true'] {
 		background: var(--muted);
 	}
 </style>

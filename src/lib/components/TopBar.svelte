@@ -15,6 +15,7 @@
 	import Settings2 from '@lucide/svelte/icons/settings-2';
 	import UserPlus from '@lucide/svelte/icons/user-plus';
 	import WifiOff from '@lucide/svelte/icons/wifi-off';
+	import type { Component } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
@@ -26,6 +27,7 @@
 	import Avatar from './app/Avatar.svelte';
 	import MoreMenu from './app/MoreMenu.svelte';
 	import RenameField from './app/RenameField.svelte';
+	import QuickOpen, { type Command } from './QuickOpen.svelte';
 	import Release from './Release.svelte';
 	import Settings from './Settings.svelte';
 	import Share from './Share.svelte';
@@ -35,12 +37,15 @@
 	let {
 		ws,
 		narrow,
-		showFiles,
+		list,
+		toggleList,
 		keep
 	}: {
 		ws: Workspace;
 		narrow: boolean;
-		showFiles: () => void;
+		/** The list of files is shown. */
+		list: boolean;
+		toggleList: () => void;
 		/** Asks what to do with changes that can't be sent any more. */
 		keep: () => void;
 	} = $props();
@@ -129,6 +134,36 @@
 				await api('PUT', `/api/doc/${id}/folder`, { folder: ws.info.folder });
 			await goto(`/d/${id}`);
 		});
+
+	// ---- what can be done: in the menu, and in quick open ----
+
+	const command = (label: string, Icon: unknown, run: () => void): Command => ({
+		label,
+		Icon: Icon as Component,
+		run
+	});
+	const canShare = $derived(!!ws.info && !!ws.sync.role);
+	const inMenu = $derived([
+		...(ws.sync.role && !ws.readOnly ? [command('History', HistoryIcon, history)] : []),
+		command('Download as ZIP', Archive, zip),
+		command(`Make a copy${team && !putTeam ? ' of my own' : ''}`, Copy, copy),
+		command('Document settings…', Settings2, () => (settings = true))
+	]);
+	const commands = $derived.by(() => {
+		const zipAt = inMenu.findIndex((c) => c.Icon === (Archive as Component)) + 1;
+		const seen = (on: boolean) => (on ? 'Hide' : 'Show');
+		return [
+			...(making ? [] : [command('Download the PDF', Download, pdf)]),
+			...inMenu.slice(0, zipAt),
+			...(canShare ? [command('Share…', UserPlus, () => (sharing = true))] : []),
+			command(`${seen(list)} the file list`, PanelLeft, toggleList),
+			command(`${seen(prefs.preview)} the preview`, PanelRight, () =>
+				remember({ preview: !prefs.preview })
+			),
+			...inMenu.slice(zipAt),
+			...(known ? [command('Release…', Package, release)] : [])
+		];
+	});
 </script>
 
 <svelte:head><title>{title || 'Wolframe'}</title></svelte:head>
@@ -143,11 +178,6 @@
 />
 
 <header class="flex h-15 shrink-0 items-center gap-1.5 border-b pr-4 pl-3 text-[13px]">
-	{#if narrow}
-		<Button variant="ghost" size="icon" title="Files" aria-label="Show files" onclick={showFiles}>
-			<PanelLeft />
-		</Button>
-	{/if}
 	<a
 		href="/"
 		title="All documents"
@@ -209,7 +239,7 @@
 	{:else if ws.sync.status === 'refused' && ws.sync.unsent}
 		<Button class="text-[13px]" onclick={keep}>Keep my changes…</Button>
 	{/if}
-	{#if ws.info && ws.sync.role}
+	{#if canShare}
 		<Button variant="outline" class="text-[13px]" onclick={() => (sharing = true)}>
 			<UserPlus />Share…
 		</Button>
@@ -229,12 +259,9 @@
 		<Download />PDF
 	</Button>
 	<MoreMenu>
-		{#if ws.sync.role && !ws.readOnly}
-			<Menu.Item onSelect={history}><HistoryIcon />History</Menu.Item>
-		{/if}
-		<Menu.Item onSelect={zip}><Archive />Download as ZIP</Menu.Item>
-		<Menu.Item onSelect={copy}><Copy />Make a copy{team && !putTeam ? ' of my own' : ''}</Menu.Item>
-		<Menu.Item onSelect={() => (settings = true)}><Settings2 />Document settings…</Menu.Item>
+		{#each inMenu as { label, Icon, run } (label)}
+			<Menu.Item onSelect={run}><Icon />{label}</Menu.Item>
+		{/each}
 		<Menu.Separator />
 		<Menu.Item closeOnSelect={false} onSelect={() => remember({ files: !prefs.files })}>
 			<PanelLeft />File list<Menu.Shortcut>{prefs.files ? 'Shown' : 'Hidden'}</Menu.Shortcut>
@@ -256,6 +283,7 @@
 		<AccountMenu pages close={() => ws.close()} />
 	</MoreMenu>
 </header>
+<QuickOpen {ws} {commands} />
 <Settings {ws} bind:open={settings} />
 <Share
 	doc={sharing && ws.info ? { ...ws.info, role: ws.sync.role ?? ws.info.role } : null}

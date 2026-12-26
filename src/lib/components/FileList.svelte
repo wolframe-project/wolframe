@@ -1,6 +1,5 @@
 <script lang="ts">
 	// The document's files as a tree.
-	import BookText from '@lucide/svelte/icons/book-text';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import Download from '@lucide/svelte/icons/download';
@@ -8,7 +7,6 @@
 	import Flag from '@lucide/svelte/icons/flag';
 	import FolderIcon from '@lucide/svelte/icons/folder';
 	import FolderPlus from '@lucide/svelte/icons/folder-plus';
-	import ImageIcon from '@lucide/svelte/icons/image';
 	import Pencil from '@lucide/svelte/icons/pencil';
 	import Plus from '@lucide/svelte/icons/plus';
 	import Trash from '@lucide/svelte/icons/trash-2';
@@ -16,6 +14,7 @@
 	import { toast } from 'svelte-sonner';
 	import { SvelteSet } from 'svelte/reactivity';
 	import { attempt, count, download } from '#lib/api.ts';
+	import { fileIcon } from '#lib/icons.ts';
 	import { addText, cleanPath, removeFiles, rename, renameFolder } from '#lib/project.ts';
 	import { join, parentOf, rows, type Row } from '#lib/tree.ts';
 	import { upload as put } from '#lib/upload.ts';
@@ -106,6 +105,7 @@
 				folder = path;
 			} else {
 				ws.open = addText(doc, path, '');
+				ws.keep(ws.open);
 				folder = '';
 			}
 		}
@@ -197,14 +197,7 @@
 						new Set(ws.files.filter((f) => f.path.startsWith(`${r.path}/`)).map((f) => f.id))
 					)
 				: [];
-	const iconOf = (r: Row) =>
-		!r.file
-			? FolderIcon
-			: r.file.blob && /\.(png|jpe?g|gif|svg|webp|pdf)$/i.test(r.name)
-				? ImageIcon
-				: /\.(bib|ya?ml)$/i.test(r.name)
-					? BookText
-					: FileText;
+	const iconOf = (r: Row) => (r.file ? fileIcon(r.file) : FolderIcon);
 	const ROW = 'flex h-6.5 w-full items-center gap-1.5 pr-2.5 pl-2 text-[13px]';
 	const FIELD =
 		'h-5.5 min-w-0 flex-1 rounded-[3px] border border-ring bg-background px-1 outline-none';
@@ -288,6 +281,7 @@
 							drag?.path === r.path && 'opacity-45'
 						]}
 						onclick={() => select(r)}
+						ondblclick={() => r.file && ws.keep(r.file.id)}
 						oncontextmenu={(e) => {
 							e.preventDefault();
 							menu = r.path;

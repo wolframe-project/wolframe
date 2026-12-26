@@ -550,7 +550,7 @@ await run([
 			ok(await page.evaluate(() => document.documentElement.classList.contains('dark')));
 			await page.setViewportSize({ width: 900, height: 800 });
 			await nav.waitFor({ state: 'detached' });
-			await button(page, 'Show files').click();
+			await button(page, 'Show the file list').click();
 			await nav.waitFor();
 		}
 	],
