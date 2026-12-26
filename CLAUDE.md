@@ -1,6 +1,6 @@
 # Wolframe
 
-Typst editor: SvelteKit (client-side only) + Bun + SQLite, Typst as WASM in a worker, Yjs for the text. Design and plans are in `docs/superpowers/`, the approved look in `docs/design-round-1.md` to `docs/design-round-5.md`.
+Typst editor: SvelteKit (client-side only) + Bun + SQLite, Typst as WASM in a worker, Yjs for the text. Design and plans are in `docs/superpowers/`, the approved look in `docs/design-round-1.md` to `docs/design-round-6.md`.
 
 Run everything through `nix develop -c …`. Only bun, all dependencies are devDependencies (the build bundles them). Checks are listed in `README.md`.
 
@@ -19,12 +19,15 @@ Run everything through `nix develop -c …`. Only bun, all dependencies are devD
 ## Where things are
 
 - `core/`: Rust. `src/lib.rs` is the compiler, `wasm.rs` its JavaScript side. Paths start with `/`, positions are UTF-16.
+- `core/src/ide.rs`: what the editor asks (completion, hover, parameters, headings); `docs.rs` reads documentation, Typst's own and tidy's `///`, into a small tree.
+- `src/lib/editor/`: `docs.ts` draws documentation, `hints.ts` the parameters, `paste.ts` + `convert.ts` what is pasted, `write.ts` bold, italic and Enter.
 - `src/lib/project.ts`: the shape of a document (files by id, `path` and `text` or `blob`), for browser and server.
 - `src/lib/server/namespace.ts`: whose packages are called `@markus/…`. Given once, never changed. `name` is `markus/sheet` in `packages`, `releases` and `own.ts`, but `sheet` in `typst.toml` and `manifests`.
 - `src/lib/package.ts`: what both sides know about own packages; `server/manifest.ts` reads `typst.toml`, `server/own.ts` finds and releases them.
 - `src/lib/sync.ts`: keeps browser, IndexedDB and server equal. `src/lib/server/docs.ts` is the other side.
 - `src/lib/core/client.svelte.ts`: keeps the worker equal to the `Y.Doc`, one compile at a time.
 - `src/lib/workspace.svelte.ts`: one open document; the components in `src/lib/components` work on it.
+- `src/lib/tabs.ts` + `Tabs.svelte`: the tabs. Setting `ws.open` is the one way to open a file, and tells them. `QuickOpen.svelte` and the ⋯ menu share the list of commands in `TopBar.svelte`.
 - `src/lib/server/history.ts`: versions, worked out from `updates` each time; only names and goings back are stored (`marks`). `src/lib/past.svelte.ts` is to `/d/[id]/history` what `workspace.svelte.ts` is to a document; `src/lib/history.ts` changes a document back.
 - `src/lib/here.ts` + `server/here.ts`: who has a document open, and where. Only in memory; names come from the server.
 - `src/lib/library.svelte.ts` + `DocList.svelte`: the documents page. `placeOf()` says whether a document is the user's, shared with them, or a team's.
@@ -34,6 +37,9 @@ Run everything through `nix develop -c …`. Only bun, all dependencies are devD
 - `core/pkg` isn't in git: `bun run core` before the first build.
 - SvelteKit answers 403 to POST, PUT, PATCH and DELETE without a `content-type`: use `api()` from `src/lib/api.ts`.
 - `Y.UndoManager` for the editor needs `trackedOrigins: new Set()`, or it also undoes what others typed.
+- Documentation is written by packages and co-writers: only `textContent`, and only http(s) links.
+- A tooltip whose `create` is a new function is made anew, and a field in it loses the focus (`paste.ts`).
+- Firefox gives a made-up `ClipboardEvent` no data: tests define `clipboardData` on a plain event.
 - A compile that changes no page hardly ages Typst's cache (`QUIET` in `core/src/lib.rs`), or the next letter lays out everything again. A replacement must reach the core as one edit for the same reason.
 - A package that isn't released is the document as it is now: the answer has the header `x-working-copy`, and open documents ask for it every 3 seconds (`#lookNow` in `client.svelte.ts`).
 - Pages are changed in place (`src/lib/patch.ts`): replacing them froze Firefox for half a second.

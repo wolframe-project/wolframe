@@ -1,6 +1,7 @@
-// Measures the real editor in the built app: `bun bench/editor.ts [firefox|chromium] [thesis|slides] [end] [together]`.
+// Measures the real editor in the built app: `bun bench/editor.ts [firefox|chromium] [thesis|slides] [end] [hint] [together]`.
 // `together`: somebody else writes in the same file meanwhile, in a browser of their own.
 // `end`: at the end of a paragraph, where a space changes nothing, and with code that is wrong until it is finished.
+// `hint`: inside a call, with its parameters shown and the preview following the cursor.
 // From a letter typed until the page with it is painted. Results go to docs/round-0.md by hand.
 import { chromium, firefox } from 'playwright-core';
 import { app } from '../tests/browser/app-server.ts';
@@ -14,7 +15,10 @@ const end = args.includes('end');
 const path = deck ? 'main.typ' : 'ch3.typ';
 
 const here = files[path].indexOf('TYPEHERE') + 8;
-const at = end ? files[path].indexOf('\n', here) : here;
+const hint = args.includes('hint');
+const CALL = '#link("x'; // (an empty address is an error)
+if (hint) files[path] = `${files[path].slice(0, here)}${CALL}", [a])${files[path].slice(here)}`;
+const at = end ? files[path].indexOf('\n', here) : here + (hint ? CALL.length : 0);
 const a = await app();
 const browser = await (args.includes('chromium') ? chromium : firefox).launch();
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
@@ -38,6 +42,13 @@ if (args.includes('together')) {
 		},
 		{ path, at: files[path].length }
 	);
+}
+if (hint) {
+	await page.evaluate(({ path, at }) => (document.querySelector('[data-workspace]') as any).workspace.goto('/' + path, at), { path, at });
+	await page.waitForTimeout(500);
+	await page.keyboard.press(`${process.platform === 'darwin' ? 'Meta' : 'Control'}+Shift+Space`);
+	await page.waitForSelector('.cm-hint');
+	await page.getByRole('button', { name: 'Follow the cursor' }).click();
 }
 const r = await page.evaluate(
 	async ({ path, at, N, end }) => {
@@ -84,6 +95,7 @@ const r = await page.evaluate(
 	},
 	{ path, at, N, end }
 );
+if (hint && !(await page.locator('.cm-hint').count())) throw new Error('the hint is gone');
 const s = r.times.toSorted((x, y) => x - y);
 console.log(
 	`${browser.browserType().name()} ${deck ? 'slides' : 'thesis'}${end ? ' at the end of a paragraph' : ''}, ${r.pages} pages (${r.drawn} drawn), n=${N}: median ${s[N >> 1].toFixed(0)}, p95 ${s[Math.floor(N * 0.95)].toFixed(0)}, slowest ${s.at(-1)!.toFixed(0)} ms | main thread blocked ≤ ${r.blocked.toFixed(0)} ms | page unchanged after ${r.same}, slowest ones ${r.times.map((t, i) => [Math.round(t), i]).toSorted((x, y) => y[0] - x[0]).slice(0, end ? 12 : 4).map(([t, i]) => `#${i} ${t}`).join(', ')}, problems ${r.problems}`

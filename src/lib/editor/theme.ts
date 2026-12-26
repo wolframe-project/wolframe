@@ -117,6 +117,7 @@ export const theme = EditorView.theme({
 		borderRadius: '4px',
 		padding: '1px 4px'
 	},
+	'.cm-doc button code': { font: 'inherit', background: 'none', padding: '0' },
 	'.cm-doc pre': {
 		padding: '8px 10px',
 		borderRadius: '7px',

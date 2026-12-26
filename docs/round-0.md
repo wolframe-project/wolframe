@@ -72,3 +72,15 @@ Again the thesis, typing inside a paragraph (n=50, median / p95 / slowest in ms)
 |---|---|---|
 | Alone | 76 / 78 / 94 | 72 / 76 / 85 |
 | While somebody else types in the same file | 76 / 110 / 111 | 73 / 102 / 107 |
+
+## After round 6 (2026-12-26)
+
+Typing in the thesis, 60 pages, 100 letters, median (p95) in ms, the same computer one after the other:
+
+|                                                     | Firefox | Chromium |
+| --------------------------------------------------- | ------- | -------- |
+| Before round 6                                      | 73 (78) | 72 (77)  |
+| After                                               | 73 (81) | 72 (76)  |
+| Inside a call: hint shown, preview follows (`hint`) | 60 (61) | 58 (60)  |
+
+The last row is in another place of the text, so it isn't faster because of the hint.

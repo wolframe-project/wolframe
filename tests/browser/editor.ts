@@ -404,6 +404,19 @@ await run([
 			await put(page, 0);
 			await page.keyboard.press('Shift+ArrowRight');
 			await page.keyboard.press('Shift+ArrowRight');
+			// with Shift only as text
+			const plain = { key: 'V', shiftKey: true, bubbles: true };
+			await page.evaluate(
+				(k) =>
+					document.querySelector('.cm-content')!.dispatchEvent(new KeyboardEvent('keydown', k)),
+				plain
+			);
+			await paste({ 'text/plain': 'https://typst.app/' });
+			ok((await source(page)).startsWith('https://typst.app/xt'));
+			await page.keyboard.press(`${mod}+z`);
+			await put(page, 0);
+			await page.keyboard.press('Shift+ArrowRight');
+			await page.keyboard.press('Shift+ArrowRight');
 			await paste({ 'text/plain': 'https://typst.app/' });
 			await page.waitForFunction(() =>
 				document

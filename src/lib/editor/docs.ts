@@ -47,12 +47,21 @@ const blocks = (all: Block[], goto: Goto) =>
 		return b.kind === 'item' ? el('p', 'cm-doc-item', ...inside) : el('p', '', ...inside);
 	});
 
-/** `title: "Note"`, `..more`, `body`. */
-export const written = (p: Param) =>
-	(p.variadic ? '..' : '') + (p.name || '_') + (p.named && p.default ? `: ${p.default}` : '');
+/** A default in the colours it has in the source. */
+function value(text: string) {
+	const kind = /^"/.test(text)
+		? 'typ-str'
+		: /^-?[\d.]+[a-z%]*$/.test(text)
+			? 'typ-num'
+			: /^(none|auto|true|false)$/.test(text)
+				? 'typ-key'
+				: '';
+	return kind ? el('span', kind, text) : text;
+}
+const nameIn = (p: Param) => (p.variadic ? '..' : '') + (p.name || '_');
 
 /** `note(body, title: "Note") → content`; `mark` stands out, and is never left out. */
-export function signature(doc: Doc, mark: number | null = null, most = 5): HTMLElement {
+export function signature(doc: Doc, mark?: number | null, most = 5): HTMLElement {
 	const line = el('div', 'cm-doc-sig', el('span', 'typ-func', doc.name));
 	const params = doc.params;
 	if (params) {
@@ -60,8 +69,12 @@ export function signature(doc: Doc, mark: number | null = null, most = 5): HTMLE
 		const shown = params.slice(near, near + most);
 		line.append('(', near ? '…, ' : '');
 		shown.forEach((p, i) => {
-			const name = written(p);
-			line.append(i ? ', ' : '', near + i === mark ? el('b', '', name) : name);
+			const known = p.named && p.default ? p.default : '';
+			const name = nameIn(p) + (known && ': ');
+			line.append(i ? ', ' : '');
+			if (near + i === mark) line.append(el('b', '', name + known));
+			// (in the hint only the marked one stands out)
+			else line.append(name, mark === undefined ? value(known) : known);
 		});
 		line.append(near + most < params.length ? ', …)' : ')');
 	}
@@ -69,10 +82,15 @@ export function signature(doc: Doc, mark: number | null = null, most = 5): HTMLE
 	return line;
 }
 
+/** `str | none · default "Note"` */
 function about(p: Param) {
-	const types = p.types.join(' | ');
-	const more = p.default !== null ? `default ${p.default}` : p.required ? 'required' : '';
-	return [types, more].filter(Boolean).join(' · ');
+	const out: (Node | string)[] = p.types.length ? [p.types.join(' | ')] : [];
+	if (p.default !== null || p.required) {
+		if (out.length) out.push(' · ');
+		if (p.default !== null) out.push('default ', value(p.default));
+		else out.push('required');
+	}
+	return out;
 }
 
 /** Everything about it. `value`: what a variable is. */
@@ -84,8 +102,8 @@ export function docs(doc: Doc, value: string, goto: Goto): HTMLElement {
 		for (const p of doc.params) {
 			const says = el('div', '', ...blocks(p.docs, goto));
 			const kind = about(p);
-			if (kind) says.append(el('small', '', kind));
-			list.append(el('b', '', (p.variadic ? '..' : '') + (p.name || '_')), says);
+			if (kind.length) says.append(el('small', '', ...kind));
+			list.append(el('b', '', nameIn(p)), says);
 		}
 		text.append(el('h4', '', 'Parameters'), list);
 	}

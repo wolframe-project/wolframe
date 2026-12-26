@@ -164,6 +164,8 @@ export function pasting(
 		return true;
 	}
 
+	/** Pasted with Shift: as plain text. */
+	let plain = false;
 	let tip: HTMLElement | null = null;
 	const noTip = () => {
 		tip?.remove();
@@ -173,6 +175,10 @@ export function pasting(
 		naming,
 		dropCursor(),
 		EditorView.domEventHandlers({
+			keydown(e) {
+				plain = e.shiftKey && e.key.toLowerCase() === 'v';
+				return false;
+			},
 			paste(e, view) {
 				const data = e.clipboardData;
 				if (!data || view.state.readOnly) return false;
@@ -185,7 +191,7 @@ export function pasting(
 					void picture(view, f, `picture.${ending ?? f.type.slice(6)}`, false);
 					return true;
 				}
-				if (!smart(view, text, data.getData('text/html'))) return false;
+				if (plain || !smart(view, text, data.getData('text/html'))) return false;
 				e.preventDefault();
 				return true;
 			},

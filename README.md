@@ -7,13 +7,34 @@ A self-hosted editor for [Typst](https://typst.app): text on the left, the finis
 - Documents in folders, search in titles and text, ZIP in and out, a trash for 30 days
 - Several files per document, pictures, your own fonts, packages from Typst Universe
 - Own packages: write a layout once, `#import "@your-name/package:1.0.0"` in every document, start new ones from its template
-- Completion, hints, errors with their place, jumps between text and pages
+- Completion, errors with their place, jumps between text and pages; the documentation of Typst and of your own functions ([tidy](https://typst.app/universe/package/tidy)) where the pointer is
+- Tabs, quick open, several cursors; pictures and tables straight from the clipboard
 - Keeps working offline or after the login has ended, and sends the rest later
 - PDF export
 
 For Firefox and Chrome. Safari was much slower in tests ([measurements](docs/round-0.md)).
 
 > **No login in the app.** Wolframe takes the user's name from [Authelia](https://www.authelia.com) through the reverse proxy. It doesn't start without `PROXY_SECRET`, and answers nobody who doesn't send it.
+
+## In the editor
+
+Ctrl is Cmd on a Mac.
+
+| Keys                          | What they do                                                                  |
+| ----------------------------- | ----------------------------------------------------------------------------- |
+| Ctrl+P                        | Quick open: files, headings, commands                                         |
+| Ctrl+click                    | To the definition                                                             |
+| Ctrl+J                        | Show the place in the pages; a click on a page goes back                      |
+| Ctrl+Shift+Space              | The parameters of the call the cursor is in (they also come with `(` and `,`) |
+| Ctrl+B, Ctrl+I                | Bold, italic, and back                                                        |
+| Ctrl+D                        | One more cursor at the next place with the same word                          |
+| Ctrl+Alt+↑/↓, Alt+click, drag | One more cursor above, below or anywhere; Alt+drag marks a column             |
+| Ctrl+F                        | Find and replace in this file                                                 |
+| Enter in a list or `///`      | Goes on with it; on an empty item it ends the list                            |
+
+- **Pasting:** a picture goes into the folder `images` or `img` if there is one, otherwise beside the file, and asks for its name. A table from a web page or a spreadsheet becomes `#table(…)`, an address over selected text a link. With Shift it is pasted as plain text. A picture can also be dropped where it should go.
+- **Documentation of your own functions:** write it in `///` lines above the function and its parameters, as [tidy](https://typst.app/universe/package/tidy) wants it. Typing `///` above a function offers to write them all.
+- **"Follow the cursor"** at the end of the zoom bar keeps the place you write at in view.
 
 ## Writing together
 
@@ -162,10 +183,11 @@ Checks:
 bun run check && bun run lint && bun run test
 bun tests/browser/core.ts            # the compiler in Firefox and Chromium
 bun tests/browser/editor.ts          # the editor, in the built app
+bun tests/browser/tabs.ts            # tabs, quick open, the preview that follows the cursor
 bun tests/browser/app.ts             # documents, files, top bar
 bun tests/browser/history.ts         # earlier versions, going back, the admin's archive
 bun tests/browser/together.ts        # several people at once: sharing, teams, cursors
-bun bench/editor.ts firefox thesis   # how fast a page follows a letter (`together`: while somebody else writes)
+bun bench/editor.ts firefox thesis   # how fast a page follows a letter (`together`: while somebody else writes, `hint`: with the parameters shown)
 ```
 
 The browser tests need Playwright's browsers: `bunx playwright-core install firefox chromium`. `bun run build` opens a database, so give it a scratch `DATA_DIR`.
