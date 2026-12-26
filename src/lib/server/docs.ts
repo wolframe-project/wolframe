@@ -1,7 +1,15 @@
 // Documents: the append-only log of Yjs updates, kept in memory as a `Y.Doc` while in use.
 import { readFileSync } from 'node:fs';
 import * as Y from 'yjs';
-import { addBlob, addText, files, guessMain, type FileEntry } from '#lib/project.ts';
+import {
+	addBlob,
+	addText,
+	addWord,
+	type FileEntry,
+	files,
+	guessMain,
+	words
+} from '#lib/project.ts';
 import { asText, type Packed } from '#lib/zip.ts';
 import { RANK_IN_SQL, TEAM, type Role } from './access.ts';
 import { blobPath, db, now, putBlob, reclaimBlob } from './db.ts';
@@ -388,6 +396,7 @@ export function copy(user: string, from: string, title: string, owner = user): s
 					db.run('INSERT OR IGNORE INTO doc_blobs (doc, hash) VALUES (?, ?)', [id, f.blob!]);
 				}
 			}
+			for (const w of words(load(from).doc)) addWord(d, w);
 		};
 		const id = create(user, title, fill, owner);
 		const same = filesOf(id).find((f) => f.path === main);

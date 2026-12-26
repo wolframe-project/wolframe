@@ -6,7 +6,10 @@
 mod docs;
 mod files;
 mod ide;
+mod names;
 mod packages;
+mod prose;
+mod spell;
 #[cfg(target_arch = "wasm32")]
 mod wasm;
 mod world;
@@ -26,8 +29,10 @@ use typst_layout::PagedDocument;
 use files::File;
 pub use docs::{Block, Doc, Inline, Param};
 pub use ide::{
-    Completion, HeadingAt, Highlight, Hover, Jump, Place, Signature, Target,
+    Completion, Highlight, Hover, Jump, Place, Signature, Target,
 };
+pub use prose::{HeadingAt, Outline};
+pub use names::{Change, Named, Renamed};
 use packages::Packages;
 pub use packages::Fetch;
 
@@ -54,6 +59,7 @@ pub struct Core {
     cache_age: usize,
     /// Compiles since a page last changed.
     quiet: usize,
+    speller: spell::Speller,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -85,6 +91,8 @@ pub struct Compiled {
     /// The packages it uses, also indirectly ("@markus/sheet:1.0.0"). While something is wrong also
     /// those of the compiles before: an error can hide an import.
     pub packages: Vec<String>,
+    /// What checking the spelling needs (see `add_dictionary`).
+    pub dictionaries: Vec<&'static str>,
 }
 
 /// A path of the document as Typst's file id.
@@ -124,6 +132,7 @@ impl Core {
             now: None,
             cache_age: CACHE_AGE,
             quiet: 0,
+            speller: Default::default(),
         }
     }
 
@@ -201,6 +210,7 @@ impl Core {
         let mut same = true;
         if ok {
             self.doc = doc;
+            self.find_lang();
             let pages = self.pages();
             same = pages.iter().map(|p| &p.hash).eq(self.pages.iter().map(|p| &p.hash));
             self.pages = pages;
@@ -213,7 +223,7 @@ impl Core {
             comemo::evict(self.cache_age);
         }
         let packages = self.used.iter().cloned().collect();
-        Compiled { ok, pages: self.pages.clone(), diagnostics, packages }
+        Compiled { ok, pages: self.pages.clone(), diagnostics, packages, dictionaries: self.dictionaries() }
     }
 
     fn pages(&self) -> Vec<PageInfo> {

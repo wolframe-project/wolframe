@@ -1,5 +1,6 @@
 // The shape of a document's `Y.Doc`, for browser and server: a map `files` from file id to
-// `{ path, text: Y.Text }` or `{ path, blob: hash }`. Names and files sync like text does.
+// `{ path, text: Y.Text }` or `{ path, blob: hash }`. Names and files sync like text does. And a map
+// `words`: those that are spelt right in this document, each with `true`.
 import * as Y from 'yjs';
 
 export type FileEntry = { id: string; path: string; text?: Y.Text; blob?: string };
@@ -125,6 +126,11 @@ export function replaceFile(doc: Y.Doc, id: string, to: { text: string } | { blo
 			e.delete('blob');
 		}
 	});
+}
+
+export const words = (doc: Y.Doc): string[] => [...doc.getMap('words').keys()];
+export function addWord(doc: Y.Doc, word: string) {
+	if (word.trim() && word.length <= 100) doc.getMap('words').set(word, true);
 }
 
 /** The file to compile: `main.typ`, else the only `.typ` at the top, else the first. */

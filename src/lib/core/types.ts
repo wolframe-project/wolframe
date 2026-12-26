@@ -17,6 +17,8 @@ export type Compiled = {
 	diagnostics: Diagnostic[];
 	/** The packages it uses, also indirectly: "@markus/sheet:1.0.0". */
 	packages: string[];
+	/** What checking the spelling needs: "de". */
+	dictionaries: string[];
 	/** Those of our own that can change (added by the worker): by "@markus/sheet:1.0.0" what the
 	 *  server called this state of them, null = not there. Released ones aren't in it. */
 	live: Record<string, string | null>;
@@ -69,7 +71,23 @@ export type Doc = {
 export type Signature = { doc: Doc; active: number | null; from: number };
 /** What is written at a place; "other": a comment, raw text or a string. */
 export type Mode = 'markup' | 'math' | 'code' | 'other';
-export type HeadingAt = { path: string; pos: number; level: number; text: string };
+/** `words`: in its part, with the headings below it. Null: it isn't printed, no file of the document
+ *  includes its file. */
+export type HeadingAt = {
+	path: string;
+	pos: number;
+	level: number;
+	text: string;
+	words: number | null;
+};
+/** First the printed headings in their order, then the others. */
+export type Outline = { headings: HeadingAt[]; words: number };
+/** What can be renamed: a label (also the key of a source) or a name in the code. */
+export type Named = { name: string; kind: 'label' | 'name'; places: Target[] };
+export type Change = { path: string; from: number; to: number; text: string };
+/** Or why not: it means something else (in this file), it isn't a name, or it can't be called in a
+ *  formula. */
+export type Renamed = { changes: Change[] } | { taken: string } | 'invalid' | 'formula';
 export type Target = { path: string; from: number; to: number };
 export type Highlight = { from: number; to: number; class: string };
 /** On a page (from 0), in pt from its top left. */

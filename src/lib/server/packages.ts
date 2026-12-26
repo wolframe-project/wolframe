@@ -1,4 +1,4 @@
-// Typst Universe and Typst's own fonts, downloaded once and kept. The browser never talks to
+// Typst Universe, Typst's own fonts and dictionaries, downloaded once and kept. The browser never talks to
 // anyone but us.
 import { existsSync, mkdirSync, renameSync, rmSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -7,6 +7,11 @@ import { DATA_DIR } from './db.ts';
 
 const UNIVERSE = 'https://packages.typst.org/preview';
 const ASSETS = 'https://cdn.jsdelivr.net/gh/typst/typst-assets@v0.15.1/files/fonts';
+const DICTIONARIES: Record<string, string> = {
+	de: 'dictionary-de@3.0.0',
+	en: 'dictionary-en@4.0.0',
+	'en-gb': 'dictionary-en-gb@3.0.0'
+};
 const DAY = 86_400_000;
 
 /** There, or whether it is can't be told now: not a 404. */
@@ -47,6 +52,14 @@ export async function packageFile(ns: string, file: string): Promise<string | nu
 
 export async function font(name: string): Promise<string | null> {
 	return FONTS.includes(name) ? kept(`${ASSETS}/${name}`, join(DATA_DIR, 'fonts', name)) : null;
+}
+
+/** Hunspell's two files for a language: "de.aff", "de.dic". */
+export async function dictionary(file: string): Promise<string | null> {
+	const [, lang, kind] = /^([a-z-]+)\.(aff|dic)$/.exec(file) ?? [];
+	if (!lang || !Object.hasOwn(DICTIONARIES, lang)) return null;
+	const url = `https://cdn.jsdelivr.net/npm/${DICTIONARIES[lang]}/index.${kind}`;
+	return kept(url, join(DATA_DIR, 'dictionaries', `${DICTIONARIES[lang]}.${kind}`));
 }
 
 export type PackageInfo = { name: string; version: string; description: string };

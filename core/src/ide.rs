@@ -41,14 +41,6 @@ pub struct Signature {
     pub from: usize,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct HeadingAt {
-    pub path: String,
-    pub pos: usize,
-    pub level: usize,
-    pub text: String,
-}
-
 /// A range in a file.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Target {
@@ -281,33 +273,6 @@ impl Core {
             Some(SyntaxMode::Code) => "code",
             None => "other",
         }
-    }
-
-    /// The headings of all files, by file and place.
-    pub fn outline(&self) -> Vec<HeadingAt> {
-        fn walk(node: &LinkedNode, found: &mut Vec<(usize, usize, String)>) {
-            if let Some(h) = node.cast::<ast::Heading>() {
-                let text = docs::plain(h.body().to_untyped());
-                found.push((node.offset(), h.depth().get(), text));
-            }
-            node.children().for_each(|c| walk(&c, found));
-        }
-        let mut files: Vec<_> = self.files.keys().map(|id| (path_of(*id), *id)).collect();
-        files.retain(|(path, _)| path.ends_with(".typ"));
-        files.sort_by(|a, b| a.0.cmp(&b.0));
-        let mut out = vec![];
-        for (path, id) in files {
-            let Ok(source) = typst::World::source(self, id) else { continue };
-            let mut found = vec![];
-            walk(&LinkedNode::new(source.root()), &mut found);
-            out.extend(found.into_iter().filter(|h| !h.2.is_empty()).filter_map(
-                |(at, level, text)| {
-                    let pos = source.lines().byte_to_utf16(at)?;
-                    Some(HeadingAt { path: path.clone(), pos, level, text })
-                },
-            ));
-        }
-        out
     }
 
     /// None also for what Typst itself defines.

@@ -3,19 +3,22 @@
 // so typing never queues them up.
 import { untrack } from 'svelte';
 import * as Y from 'yjs';
-import { files, type FileEntry } from '../project.ts';
+import { files, words, type FileEntry } from '../project.ts';
 import { shortDay } from '../when.ts';
 import type {
+	Change,
 	Compiled,
 	Completion,
 	Diagnostic,
-	HeadingAt,
 	Highlight,
 	Hover,
 	Jump,
 	Mode,
+	Named,
+	Outline,
 	PageInfo,
 	Place,
+	Renamed,
 	Signature,
 	Target
 } from './types.ts';
@@ -50,6 +53,8 @@ export class Compiler {
 	unreleased = $state.raw<string[]>([]);
 	/** The pages don't show the last edits yet. */
 	busy = $state(true);
+	/** Changes when words may have become right or wrong without being touched. */
+	spelled = $state(0);
 	/** Why there is no compiler, after it crashed too often. */
 	failure = $state<string | null>(null);
 
@@ -73,6 +78,12 @@ export class Compiler {
 	#look: ReturnType<typeof setTimeout> | undefined;
 	#looking = false;
 	#waiting: (() => void)[] = [];
+	#spelling = false;
+	/** Those the last text needs. */
+	#needed: string[] = [];
+	#dictionaries = new Map<string, Promise<[aff: string, dic: string] | null>>();
+	/** Those this worker has. */
+	#given = new Set<string>();
 	#closed = false;
 	#stopWatching: () => void;
 
@@ -85,6 +96,7 @@ export class Compiler {
 	) {
 		this.#start();
 		this.#map.observeDeep(this.#onChange);
+		doc.getMap('words').observe(this.#onWords);
 		document.addEventListener('visibilitychange', this.#onVisible);
 		this.#stopWatching = $effect.root(() => {
 			$effect(() => {
@@ -104,6 +116,7 @@ export class Compiler {
 		this.failure = null;
 		this.#known.clear();
 		this.#fonts.clear();
+		this.#given.clear();
 		this.#main = '';
 		this.#compiling = this.#compiled = false;
 		this.#live = {};
@@ -120,6 +133,7 @@ export class Compiler {
 			if (w === this.#worker) this.#crash(e.message || 'The compiler could not be loaded.');
 		});
 		if (this.id) this.#post('importFor', [this.id]);
+		this.#onWords();
 		this.#changed();
 	}
 	#stop() {
@@ -302,11 +316,16 @@ export class Compiler {
 			if (!this.#worker || this.#closed) return;
 			this.#compiled = true;
 			if (r.error === undefined) {
-				const { ok, pages, diagnostics, live, trash } = r.value as Compiled;
+				const { ok, pages, diagnostics, live, trash, dictionaries } = r.value as Compiled;
 				this.#live = live;
 				this.unreleased = Object.keys(live).filter((spec) => live[spec] !== null);
 				this.#lookLater();
 				if (ok) this.pages = pages;
+				if (String(dictionaries) !== String(this.#needed)) {
+					this.#needed = dictionaries;
+					this.spelled++;
+				}
+				this.#learn();
 				// (their places are those of an older text otherwise)
 				if (version === this.#version) this.problems = [...diagnostics, ...this.#trashed(trash)];
 			}
@@ -374,6 +393,55 @@ export class Compiler {
 		this.#lookLater();
 	}
 
+	// ---- spelling ----
+
+	/** The dictionaries are only fetched once somebody wants this. */
+	set spelling(on: boolean) {
+		this.#spelling = on;
+		this.#learn();
+	}
+	#onWords = () => {
+		this.#post('setWords', [words(this.doc)]);
+		this.spelled++;
+	};
+	/** Gives the worker the dictionaries it needs, after its first compile. */
+	#learn() {
+		if (!this.#spelling || !this.#compiled) return;
+		for (const name of this.#needed) {
+			if (this.#given.has(name)) continue;
+			this.#given.add(name);
+			const worker = this.#worker;
+			void this.#dictionary(name).then((files) => {
+				if (worker !== this.#worker || this.#closed) return;
+				if (!files) return void this.#given.delete(name); // again after the next compile
+				this.#post('addDictionary', [name, ...files], () => this.spelled++);
+			});
+		}
+	}
+	#dictionary(name: string) {
+		let p = this.#dictionaries.get(name);
+		if (!p) {
+			const get = async (kind: string) => {
+				const r = await fetch(`/dictionaries/${name}.${kind}`, { redirect: 'manual' });
+				if (!r.ok) throw new Error(`The dictionary ${name} could not be loaded.`);
+				return r.text();
+			};
+			p = Promise.all([get('aff'), get('dic')]).catch(async (e) => {
+				console.warn((e as Error).message);
+				await new Promise((r) => setTimeout(r, 30_000)); // (not after every letter)
+				this.#dictionaries.delete(name);
+				return null;
+			});
+			this.#dictionaries.set(name, p);
+		}
+		return p;
+	}
+	/** The words between two places that aren't right. */
+	misspelt = (path: string, from: number, to: number) =>
+		this.#ask<[from: number, to: number][]>('misspelt', path, from, to);
+	/** What it could have been; can take half a second. */
+	suggest = (word: string) => this.#ask<string[]>('suggest', word);
+
 	// ---- questions ----
 
 	/** Resolves when everything up to now is compiled, or can't be. */
@@ -405,7 +473,14 @@ export class Compiler {
 	hover = (path: string, pos: number) => this.#ask<Hover>('hover', path, pos);
 	signature = (path: string, pos: number) => this.#ask<Signature>('signature', path, pos);
 	mode = (path: string, pos: number) => this.#ask<Mode>('mode', path, pos);
-	outline = () => this.#ask<HeadingAt[]>('outline');
+	outline = () => this.#ask<Outline>('outline');
+	/** How many are selected. */
+	words = (path: string, ranges: [from: number, to: number][]) =>
+		this.#ask<number>('words', path, ranges);
+	named = (path: string, pos: number) => this.#ask<Named>('named', path, pos);
+	rename = (path: string, pos: number, to: string) => this.#ask<Renamed>('rename', path, pos, to);
+	/** What to change in the text when files get other paths; to be asked before they do. */
+	moved = (moves: [from: string, to: string][]) => this.#ask<Change[]>('moved', moves);
 	definition = (path: string, pos: number) => this.#ask<Target>('definition', path, pos);
 	highlight = (path: string, from: number, to: number) =>
 		this.#ask<Highlight[]>('highlight', path, from, to);
@@ -416,6 +491,7 @@ export class Compiler {
 		this.#closed = true;
 		this.#stopWatching();
 		this.#map.unobserveDeep(this.#onChange);
+		this.doc.getMap('words').unobserve(this.#onWords);
 		document.removeEventListener('visibilitychange', this.#onVisible);
 		clearTimeout(this.#look);
 		clearTimeout(this.#retry);

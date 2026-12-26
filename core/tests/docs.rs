@@ -245,10 +245,10 @@ fn headings_of_all_files() {
         ("/c.txt", "= no"),
     ]);
     let all: Vec<_> =
-        c.outline().into_iter().map(|h| (h.path, h.pos, h.level, h.text)).collect();
+        c.outline().headings.into_iter().map(|h| (h.path, h.pos, h.level, h.text)).collect();
     assert_eq!(
         all,
-        [("/b.typ".into(), 0, 2, "Two x".into()), ("/main.typ".into(), 2, 1, "One bold".into())]
+        [("/main.typ".into(), 2, 1, "One bold".into()), ("/b.typ".into(), 0, 2, "Two x".into())]
     );
 }
 

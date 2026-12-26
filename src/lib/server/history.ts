@@ -1,7 +1,7 @@
 // The versions of a document, worked out from its log of edits. Only who can write sees them (the
 // routes ask `need()`): they hold everything that was ever deleted.
 import * as Y from 'yjs';
-import { files } from '#lib/project.ts';
+import { files, words } from '#lib/project.ts';
 import { Refused } from './access.ts';
 import { db, now } from './db.ts';
 
@@ -226,6 +226,7 @@ function mergeOld(id: string, limit: string) {
 	const content = (d: Y.Doc) =>
 		JSON.stringify([
 			files(d).map((f) => [f.id, f.path, f.blob ?? f.text!.toString()]),
+			words(d).sort(),
 			[...Y.decodeStateVector(Y.encodeStateVector(d))].sort(([a], [b]) => a - b)
 		]);
 	const was = new Y.Doc();

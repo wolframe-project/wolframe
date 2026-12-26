@@ -93,6 +93,32 @@ impl WasmCore {
     pub fn outline(&self) -> JsValue {
         js(&self.0.outline())
     }
+    pub fn words(&self, path: &str, ranges: JsValue) -> usize {
+        self.0.words(path, &serde_wasm_bindgen::from_value::<Vec<_>>(ranges).unwrap_or_default())
+    }
+    pub fn named(&self, path: &str, pos: usize) -> JsValue {
+        js(&self.0.named(path, pos))
+    }
+    pub fn rename(&self, path: &str, pos: usize, new: &str) -> JsValue {
+        js(&self.0.rename(path, pos, new))
+    }
+    pub fn moved(&self, moves: JsValue) -> JsValue {
+        js(&self.0.moved(&serde_wasm_bindgen::from_value::<Vec<_>>(moves).unwrap_or_default()))
+    }
+    #[wasm_bindgen(js_name = addDictionary)]
+    pub fn add_dictionary(&mut self, name: &str, aff: &str, dic: &str) -> Result<(), JsValue> {
+        self.0.add_dictionary(name, aff, dic).map_err(err)
+    }
+    #[wasm_bindgen(js_name = setWords)]
+    pub fn set_words(&mut self, words: Vec<String>) {
+        self.0.set_words(words);
+    }
+    pub fn misspelt(&self, path: &str, from: usize, to: usize) -> JsValue {
+        js(&self.0.misspelt(path, from, to))
+    }
+    pub fn suggest(&self, word: &str) -> Vec<String> {
+        self.0.suggest(word)
+    }
     pub fn definition(&self, path: &str, pos: usize) -> JsValue {
         js(&self.0.definition(path, pos))
     }

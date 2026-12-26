@@ -88,7 +88,8 @@
 	});
 	const entries = $derived(groups.flatMap((g) => g.all));
 
-	const outline = async () => (await ws.compiler?.steady(() => ws.compiler!.outline())) ?? [];
+	const outline = async () =>
+		(await ws.compiler?.steady(() => ws.compiler!.outline()))?.headings ?? [];
 	/** Somebody may have written above it since. */
 	async function jump(h: HeadingAt) {
 		const same = (await outline()).filter((o) => o.path === h.path && o.text === h.text);

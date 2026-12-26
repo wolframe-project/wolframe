@@ -4,7 +4,7 @@ import { DATA_DIR } from '../src/lib/server/db.ts';
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { existsSync, readdirSync, rmSync, utimesSync } from 'node:fs';
 import { join } from 'node:path';
-import { font, index, packageFile, Unavailable } from '../src/lib/server/packages.ts';
+import { dictionary, font, index, packageFile, Unavailable } from '../src/lib/server/packages.ts';
 
 const real = globalThis.fetch;
 let asked: string[] = [];
@@ -17,7 +17,7 @@ beforeEach(() => {
 		await Bun.sleep(5);
 		return answer(String(url));
 	}) as unknown as typeof fetch;
-	for (const d of ['packages', 'fonts'])
+	for (const d of ['packages', 'fonts', 'dictionaries'])
 		rmSync(join(DATA_DIR, d), { recursive: true, force: true });
 });
 afterEach(() => {
@@ -122,4 +122,12 @@ test('the index is refreshed daily; an old one is better than none', async () =>
 test('no index at all: Unavailable', async () => {
 	answer = () => new Response('', { status: 500 });
 	await expect(index()).rejects.toBeInstanceOf(Unavailable);
+});
+test('dictionaries', async () => {
+	for (const f of ['fr.dic', 'de.json', 'de', '../de.dic', 'constructor.dic'])
+		expect(await dictionary(f)).toBeNull();
+	expect(asked).toEqual([]);
+	expect(await text(dictionary('en-gb.aff'))).toBe('bytes');
+	expect(await text(dictionary('en-gb.aff'))).toBe('bytes');
+	expect(asked).toEqual(['https://cdn.jsdelivr.net/npm/dictionary-en-gb@3.0.0/index.aff']);
 });

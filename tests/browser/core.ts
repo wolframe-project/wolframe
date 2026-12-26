@@ -10,7 +10,7 @@ import { scratch } from '../setup.ts';
 const root = join(import.meta.dir, '../..');
 // downloads are kept between runs
 process.env.DATA_DIR = join(root, 'bench/.cache/server');
-const { font, packageFile } = await import('../../src/lib/server/packages.ts');
+const { dictionary, font, packageFile } = await import('../../src/lib/server/packages.ts');
 
 const out = scratch();
 await build({
@@ -55,7 +55,13 @@ const server = Bun.serve({
 		if (p === '/foo.ttf') return foobar();
 		const [, dir, a, b] = p.split('/');
 		const file =
-			dir === 'fonts' ? await font(a) : dir === 'packages' ? await packageFile(a, b) : join(out, p);
+			dir === 'fonts'
+				? await font(a)
+				: dir === 'packages'
+					? await packageFile(a, b)
+					: dir === 'dictionaries'
+						? await dictionary(a)
+						: join(out, p);
 		return file && (await Bun.file(file).exists())
 			? new Response(Bun.file(file))
 			: new Response('Not found', { status: 404 });
@@ -64,6 +70,81 @@ const server = Bun.serve({
 
 declare const t: any; // eslint-disable-line @typescript-eslint/no-explicit-any
 const tests: [string, (page: Page) => Promise<void>][] = [
+	[
+		'spelling: the dictionaries come when they are needed, also after a crash',
+		async (page) => {
+			const got: string[] = [];
+			page.on('request', (r) => {
+				const p = new URL(r.url()).pathname;
+				if (p.startsWith('/dictionaries/')) got.push(p.slice(14));
+			});
+			await page.evaluate(() => t.open({ 'main.typ': 'A huose, a colour, a Plattform' }));
+			await page.evaluate(() => t.now());
+			const wrong = async (n: number) => {
+				await page.waitForFunction((n) => t.c.spelled >= n, n);
+				return page.evaluate(async () => {
+					await t.now();
+					const all = await t.c.steady(() => t.c.misspelt('/main.typ', 0, 1000));
+					const text = String(t.text('main.typ'));
+					return all.map(([a, b]: number[]) => text.slice(a, b));
+				});
+			};
+			const count = () => page.evaluate(() => t.c.spelled);
+			deepEqual([await wrong(0), got], [[], []]);
+			const n = await count();
+			await page.evaluate(() => (t.c.spelling = true));
+			deepEqual(await wrong(n + 2), ['huose', 'Plattform']);
+			deepEqual(got.sort(), ['en-gb.aff', 'en-gb.dic', 'en.aff', 'en.dic']);
+			deepEqual((await page.evaluate(() => t.c.suggest('huose')))[0], 'house');
+			await page.evaluate(() => t.doc.getMap('words').set('huose', true));
+			deepEqual(await wrong(n + 3), ['Plattform']);
+			const m = await count();
+			await page.evaluate(() => t.text('main.typ').insert(0, '#set text(lang: "de")\n'));
+			// (its need for another one, and that one)
+			deepEqual(await wrong(m + 2), []);
+			equal(got.length, 6);
+			const k = await count();
+			await page.evaluate(() => t.workers.at(-1).dispatchEvent(new ErrorEvent('error')));
+			deepEqual(await wrong(k + 3), []);
+			await page.evaluate(() => t.text('main.typ').insert(30, 'Temperaturverteilugn '));
+			deepEqual(await wrong(0), ['Temperaturverteilugn']);
+			equal(got.length, 6);
+		}
+	],
+	[
+		'names, moved files, outline and words',
+		async (page) => {
+			await page.evaluate(() =>
+				t.open({
+					'main.typ': '#import "lib.typ": note\n🙂 #note[one two] @key\n#include "ch.typ"',
+					'lib.typ': '#let note(body) = body',
+					'ch.typ': '= Part\nthree',
+					'refs.bib': '@book{key, title={x}}'
+				})
+			);
+			await page.evaluate(() => t.now());
+			const r = await page.evaluate(async () => ({
+				named: await t.c.named('/main.typ', 30),
+				rename: await t.c.rename('/main.typ', 30, 'box-of'),
+				taken: await t.c.rename('/main.typ', 45, 'a b'),
+				source: await t.c.rename('/main.typ', 45, 'k'),
+				moved: await t.c.moved([['/ch.typ', '/a/ch.typ']]),
+				outline: await t.c.outline(),
+				words: await t.c.words('/main.typ', [[33, 40]])
+			}));
+			equal(r.named.name, 'note');
+			equal(r.named.places.length, 3);
+			deepEqual(r.rename.changes[0], { path: '/lib.typ', from: 5, to: 9, text: 'box-of' });
+			equal(r.taken, 'invalid');
+			equal(r.source.changes.length, 2);
+			equal(r.moved[0].text, '"a/ch.typ"');
+			deepEqual(r.outline, {
+				headings: [{ path: '/ch.typ', pos: 0, level: 1, text: 'Part', words: 2 }],
+				words: 4
+			});
+			equal(r.words, 2);
+		}
+	],
 	[
 		'compiles, and again after an edit',
 		async (page) => {

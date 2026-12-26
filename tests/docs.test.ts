@@ -1,11 +1,12 @@
 import './setup.ts';
 import { describe, expect, test } from 'bun:test';
 import * as Y from 'yjs';
-import { addBlob, addText, files } from '../src/lib/project.ts';
+import { addBlob, addText, addWord, files, words } from '../src/lib/project.ts';
 import { db, putBlob } from '../src/lib/server/db.ts';
 import {
 	append,
 	BadUpdate,
+	copy,
 	create,
 	find,
 	flushSearch,
@@ -202,4 +203,12 @@ describe('after a backup was restored', () => {
 		);
 		expect([lost, theirs, never].map((h) => hasBlob(id, h))).toEqual([true, false, false]);
 	});
+});
+
+test('a copy knows the same words', () => {
+	const id = create('wo', 'x', (d) => {
+		addText(d, 'main.typ', 'x');
+		addWord(d, 'Typst');
+	});
+	expect(words(open(copy('wo', id, 'y')))).toEqual(['Typst']);
 });
