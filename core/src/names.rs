@@ -608,7 +608,7 @@ impl Core {
     }
 
     /// Labels, references and keys of sources: where, and whether it is defined there.
-    fn labels(&self, sources: &BTreeMap<String, Source>) -> Vec<(FileId, Range<usize>, bool)> {
+    pub(crate) fn labels(&self, sources: &BTreeMap<String, Source>) -> Vec<(FileId, Range<usize>, bool)> {
         let mut out = vec![];
         let mut yaml = HashSet::new();
         for source in sources.values() {
@@ -654,7 +654,7 @@ impl Core {
         out.sort_by_cached_key(|l| (path_of(l.0), l.1.start));
         out
     }
-    fn slice(&self, id: FileId, r: &Range<usize>) -> &str {
+    pub(crate) fn slice(&self, id: FileId, r: &Range<usize>) -> &str {
         self.files.get(&id).and_then(File::text).and_then(|t| t.get(r.clone())).unwrap_or_default()
     }
 
@@ -672,7 +672,7 @@ impl Core {
         let (from, to) = (lines.byte_to_utf16(range.start)?, lines.byte_to_utf16(range.end)?);
         Some(Target { path: path_of(id), from, to })
     }
-    fn change(&self, (id, range, text): Edit) -> Option<Change> {
+    pub(crate) fn change(&self, (id, range, text): Edit) -> Option<Change> {
         let Target { path, from, to } = self.target_in(id, range)?;
         Some(Change { path, from, to, text })
     }
@@ -942,7 +942,7 @@ fn join(dir: &str, path: &str) -> Option<String> {
     }
     Some(format!("/{}", parts.join("/")))
 }
-fn relative(dir: &str, path: &str) -> String {
+pub(crate) fn relative(dir: &str, path: &str) -> String {
     let split = |s: &str| s.split('/').filter(|p| !p.is_empty()).map(String::from).collect::<Vec<_>>();
     let (from, to) = (split(dir), split(path));
     let same = from.iter().zip(&to[..to.len() - 1]).take_while(|(a, b)| a == b).count();

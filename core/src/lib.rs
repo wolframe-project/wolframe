@@ -3,13 +3,16 @@
 //! `Core` is plain Rust (tested natively); `wasm.rs` hands it to JavaScript. Paths are absolute
 //! within the document ("/ch1.typ"), positions are UTF-16 offsets as in CodeMirror and Yjs.
 
+mod colours;
 mod docs;
 mod files;
+mod fixes;
 mod ide;
 mod names;
 mod packages;
 mod prose;
 mod spell;
+mod tidy;
 #[cfg(target_arch = "wasm32")]
 mod wasm;
 mod world;
@@ -27,7 +30,9 @@ use typst::{Library, LibraryExt, World, WorldExt};
 use typst_layout::PagedDocument;
 
 use files::File;
+pub use colours::Colour;
 pub use docs::{Block, Doc, Inline, Param};
+pub use fixes::Fix;
 pub use ide::{
     Completion, Highlight, Hover, Jump, Place, Signature, Target,
 };
@@ -35,11 +40,14 @@ pub use prose::{HeadingAt, Outline};
 pub use names::{Change, Named, Renamed};
 use packages::Packages;
 pub use packages::Fetch;
+pub use tidy::Formatted;
 
 /// See `set_cache_age`.
 const CACHE_AGE: usize = 2;
 /// Compiles in a row without any change to the pages that count as one for the cache.
 const QUIET: usize = 20;
+/// Fixes are worked out for so many problems, the first ones.
+const FIXED: usize = 50;
 
 pub struct Core {
     library: LazyHash<Library>,
@@ -80,6 +88,8 @@ pub struct Diagnostic {
     pub path: Option<String>,
     pub from: usize,
     pub to: usize,
+    /// What would solve it: one of them.
+    pub fixes: Vec<Fix>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -198,8 +208,12 @@ impl Core {
             Ok(doc) => (Some(doc), Default::default()),
             Err(errors) => (None, errors),
         };
-        let diagnostics =
+        let mut diagnostics: Vec<_> =
             errors.iter().chain(&result.warnings).map(|d| self.diagnostic(d)).collect();
+        let mut fixer = fixes::Fixer::new(self);
+        for (d, of) in diagnostics.iter_mut().zip(errors.iter().chain(&result.warnings)).take(FIXED) {
+            d.fixes = fixer.fixes(of);
+        }
         let ok = doc.is_some();
         let used = self.packages.take_used();
         if ok {
@@ -269,7 +283,12 @@ impl Core {
             path: span.id().map(path_of),
             from: range.as_ref().map_or(0, |r| r.start),
             to: range.map_or(0, |r| r.end),
+            fixes: vec![],
         }
+    }
+
+    fn range_of(&self, span: DiagSpan) -> Option<Range<usize>> {
+        self.range(span)
     }
 
     fn utf16_range(&self, span: DiagSpan) -> Option<Range<usize>> {
