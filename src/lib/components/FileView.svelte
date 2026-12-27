@@ -2,6 +2,7 @@
 	// A file that isn't text: a picture or a PDF is shown, and can be put into the text.
 	import Download from '@lucide/svelte/icons/download';
 	import { download } from '#lib/api.ts';
+	import { sizeText } from '#lib/count.ts';
 	import { nameOf, quoted } from '#lib/tree.ts';
 	import type { Workspace } from '#lib/workspace.svelte.ts';
 	import Bytes, { typeOf } from './app/Bytes.svelte';
@@ -11,15 +12,13 @@
 
 	let bytes = $state.raw<Uint8Array | null>(null);
 	const type = $derived(typeOf(path));
-	const size = (n: number) =>
-		n < 1000 ? `${n} bytes` : n < 1e6 ? `${Math.round(n / 1000)} KB` : `${(n / 1e6).toFixed(1)} MB`;
 </script>
 
 <div class="absolute inset-0 z-1 flex flex-col bg-background text-[13px]">
 	<div class="flex items-center gap-2 px-4 py-3">
 		<span class="min-w-0 flex-1 truncate">
 			{path}
-			{#if bytes}<span class="ml-2 text-muted-foreground">{size(bytes.length)}</span>{/if}
+			{#if bytes}<span class="ml-2 text-muted-foreground">{sizeText(bytes.length)}</span>{/if}
 		</span>
 		<Button
 			variant="ghost"

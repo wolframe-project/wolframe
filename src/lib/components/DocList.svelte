@@ -9,6 +9,7 @@
 	import Folder from '@lucide/svelte/icons/folder';
 	import FolderInput from '@lucide/svelte/icons/folder-input';
 	import FolderPlus from '@lucide/svelte/icons/folder-plus';
+	import GitBranch from '@lucide/svelte/icons/git-branch';
 	import LayoutTemplate from '@lucide/svelte/icons/layout-template';
 	import LogOut from '@lucide/svelte/icons/log-out';
 	import Package from '@lucide/svelte/icons/package';
@@ -25,6 +26,7 @@
 	import { choose, say } from '#lib/choice.svelte.ts';
 	import { news } from '#lib/feedback.svelte.ts';
 	import { Library, MINE, placeOf, SHARED, type Place, type Spot } from '#lib/library.svelte.ts';
+	import { Git } from '#lib/git.svelte.ts';
 	import { leave } from '#lib/people.ts';
 	import { prefs, remember } from '#lib/prefs.svelte.ts';
 	import type { DocInfo, Hit } from '#lib/server/docs.ts';
@@ -39,6 +41,7 @@
 	import CopyOf from './CopyOf.svelte';
 	import FeedbackButton from './FeedbackButton.svelte';
 	import FromTemplate from './FromTemplate.svelte';
+	import GitWindow from './git/Git.svelte';
 	import MoveTo, { type Moved } from './MoveTo.svelte';
 	import NewPackage from './NewPackage.svelte';
 	import NewTeam from './NewTeam.svelte';
@@ -90,6 +93,20 @@
 	const goal = $derived<Spot>(mayPut ? { place, folder: here } : { place: MINE, folder: null });
 	const into = $derived({ team: lib.team(goal.place)?.id, folder: goal.folder });
 	const urlOf = (p: Place) => (p === MINE ? '/' : p === SHARED ? '/?shared' : `/?team=${p}`);
+
+	/** One repository for all documents: the user's own, or those of the team that is open. */
+	let git = $state.raw<{ git: Git; whose: string } | null>(null);
+	const gitFor = $derived(!team ? 'my documents' : team.role === 'admin' ? team.name : null);
+	function openGit() {
+		const whose = gitFor!;
+		// (the same one again: it may still be working)
+		if (git?.git.team !== (team?.id ?? null)) {
+			git?.git.leave();
+			git = { git: new Git('/api/git', team?.id ?? null), whose };
+		}
+		void git!.git.open();
+	}
+	$effect(() => () => git?.git.leave());
 
 	let menu = $state('');
 	let renaming = $state('');
@@ -393,7 +410,12 @@
 		</Menu.Content>
 	</Menu.Root>
 	<FeedbackButton />
-	<MoreMenu dot={news.fresh > 0}><AccountMenu /></MoreMenu>
+	<MoreMenu dot={news.fresh > 0}>
+		{#if gitFor && lib.loaded}
+			<Menu.Item onSelect={openGit}><GitBranch />Git for {gitFor}…</Menu.Item>
+		{/if}
+		<AccountMenu />
+	</MoreMenu>
 </header>
 <input
 	bind:this={zipInput}
@@ -784,6 +806,7 @@
 {:else if over}
 	<div class="tip" style="left: {tip.x + 14}px; top: {tip.y + 18}px">{tip.text}</div>
 {/if}
+{#if git}<GitWindow git={git.git} title="Git for {git.whose}" whose={git.whose} />{/if}
 <MoveTo {lib} what={moving} {move} close={() => (moving = null)} />
 <NewPackage
 	open={packaging}

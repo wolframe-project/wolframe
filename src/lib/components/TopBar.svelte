@@ -6,6 +6,7 @@
 	import Download from '@lucide/svelte/icons/download';
 	import Eye from '@lucide/svelte/icons/eye';
 	import FileText from '@lucide/svelte/icons/file-text';
+	import GitBranch from '@lucide/svelte/icons/git-branch';
 	import HistoryIcon from '@lucide/svelte/icons/history';
 	import ListTree from '@lucide/svelte/icons/list-tree';
 	import Lock from '@lucide/svelte/icons/lock';
@@ -25,7 +26,7 @@
 	import UserPlus from '@lucide/svelte/icons/user-plus';
 	import StickyNote from '@lucide/svelte/icons/sticky-note';
 	import WifiOff from '@lucide/svelte/icons/wifi-off';
-	import type { Component } from 'svelte';
+	import { untrack, type Component } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
@@ -33,6 +34,7 @@
 	import { format } from '#lib/editor/format.ts';
 	import { inTable } from '#lib/editor/intable.ts';
 	import { feedback, news } from '#lib/feedback.svelte.ts';
+	import { Git } from '#lib/git.svelte.ts';
 	import { leave } from '#lib/people.ts';
 	import { prefs, remember } from '#lib/prefs.svelte.ts';
 	import { present } from '#lib/presenting.ts';
@@ -43,6 +45,7 @@
 	import MoreMenu from './app/MoreMenu.svelte';
 	import RenameField from './app/RenameField.svelte';
 	import FeedbackButton from './FeedbackButton.svelte';
+	import GitWindow from './git/Git.svelte';
 	import QuickOpen, { type Command } from './QuickOpen.svelte';
 	import Release from './Release.svelte';
 	import Settings from './Settings.svelte';
@@ -158,6 +161,33 @@
 			await goto(`/d/${id}`);
 		});
 
+	// ---- Git ----
+
+	// svelte-ignore state_referenced_locally (another document has another top bar)
+	const git = new Git(`/api/doc/${ws.sync.id}/git`, null, async () => {
+		for (let i = 0; ws.sync.unsent && i < 50; i++) await new Promise((r) => setTimeout(r, 100));
+		return !ws.sync.unsent;
+	});
+	$effect(() => {
+		ws.sync.ongit = git.changed;
+		return () => {
+			ws.sync.ongit = () => {};
+			git.leave();
+		};
+	});
+	const writes = $derived(!!ws.sync.role && !ws.readOnly);
+	$effect(() => {
+		if (!writes || ws.sync.status !== 'saved') return;
+		const { dot } = untrack(() => git);
+		if (!dot) return void git.refresh();
+		// (once something waits, more changes nothing)
+		if (!dot.connected || dot.waits) return;
+		const t = setTimeout(git.refresh, 2000);
+		return () => clearTimeout(t);
+	});
+	const connected = $derived(writes && !!git.dot?.connected);
+	const mayGit = $derived(writes && (connected || ws.sync.role === 'owner'));
+
 	// ---- what can be done: in the menu, and in quick open ----
 
 	const command = (label: string, Icon: unknown, run: () => void): Command => ({
@@ -203,6 +233,7 @@
 	const inMenu = $derived([
 		...(slides ? [] : [command('Present', PresentationIcon, start)]),
 		...(ws.sync.role && !ws.readOnly ? [command('History', HistoryIcon, history)] : []),
+		...(mayGit ? [command('Git…', GitBranch, () => void git.open())] : []),
 		command('Download as ZIP', Archive, zip),
 		command(`Make a copy${team && !putTeam ? ' of my own' : ''}`, Copy, copy),
 		command('Document settings…', Settings2, () => (settings = true))
@@ -359,6 +390,25 @@
 	<Button variant="outline" class="text-[13px]" disabled={making} onclick={pdf}>
 		<Download />PDF
 	</Button>
+	{#if connected}
+		<button
+			title={git.dot?.waits
+				? 'Git: something isn’t committed or pushed yet'
+				: 'Git: everything is pushed'}
+			aria-label="Git{git.dot?.waits ? ', something waits' : ''}"
+			aria-expanded={git.view !== null}
+			class="relative grid size-8.5 shrink-0 place-items-center rounded-lg text-muted-foreground outline-hidden hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted aria-expanded:text-foreground"
+			onclick={() => void git.open()}
+		>
+			<GitBranch class="size-4" />
+			{#if git.dot?.waits}
+				<span
+					data-dot
+					class="absolute top-1.5 right-1.5 size-2 rounded-full bg-(--person-0) ring-2 ring-background"
+				></span>
+			{/if}
+		</button>
+	{/if}
 	<button
 		data-tour="help"
 		title="Help (F1)"
@@ -403,6 +453,7 @@
 </header>
 <QuickOpen {ws} {commands} />
 <Settings {ws} bind:open={settings} />
+<GitWindow {git} doc={title} back={() => ws.view?.focus()} />
 <Share
 	doc={sharing && ws.info ? { ...ws.info, role: ws.sync.role ?? ws.info.role } : null}
 	close={() => (sharing = false)}

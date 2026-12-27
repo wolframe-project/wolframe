@@ -138,6 +138,8 @@ export class Sync {
 	readonly here: Here;
 	/** Its title, main file or owner changed. */
 	onmeta = () => {};
+	/** Something was committed, pushed or pulled. */
+	ongit = () => {};
 	#role: 'owner' | 'write' | 'read' | null = null;
 	/** The role at the last answer, also of an earlier opening; `admin` for the owner's role in a
 	 *  document that belongs to a team. */
@@ -467,6 +469,7 @@ export class Sync {
 			if (was) this.#moved();
 		});
 		on('gone', (n) => this.here.remove(n));
+		on('git', () => this.ongit());
 		on('meta', (now: { owner: string } | null) => {
 			// moved into a team
 			if (now && now.owner !== this.user && this.#remembered === 'owner') this.#remember('admin');
