@@ -4,6 +4,7 @@ import { backup, cleanBlobs, db, now } from '#lib/server/db.ts';
 import { catchUpManifests, catchUpSearch, flushSearch, purge } from '#lib/server/docs.ts';
 import { closeStreams } from '#lib/server/events.ts';
 import { expire } from '#lib/server/feedback.ts';
+import { tidyRepos } from '#lib/server/git/repo.ts';
 import { daysKept, forgetOld } from '#lib/server/history.ts';
 import { catchUpUses } from '#lib/server/own.ts';
 import { tokenRoute } from '#lib/server/token.ts';
@@ -34,6 +35,7 @@ export const init: ServerInit = async () => {
 			if (days) forgetOld(days); // (after the backup)
 			expire();
 			cleanBlobs();
+			void tidyRepos();
 			last = day;
 		} catch (e) {
 			console.error('backup failed, trying again in an hour', e); // e.g. the disk is full

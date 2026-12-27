@@ -29,7 +29,7 @@ function valid(path: string) {
 }
 
 /** `a/b.typ` → `a/b (2).typ` */
-function numbered(path: string, n: number) {
+export function numbered(path: string, n: number) {
 	const [, stem, ext] = /^(.*?[^/])(\.[^./]*)?$/.exec(path)!;
 	return `${stem} (${n})${ext ?? ''}`;
 }
@@ -80,7 +80,7 @@ function add(doc: Y.Doc, path: string, key: 'text' | 'blob', value: unknown) {
 	return id;
 }
 /** Line ends become `\n`: the editor counts them as one character, so must the text. */
-const plain = (text: string) => text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+export const plain = (text: string) => text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
 export const addText = (doc: Y.Doc, path: string, text: string) =>
 	add(doc, path, 'text', new Y.Text(plain(text)));
 export const addBlob = (doc: Y.Doc, path: string, hash: string) => add(doc, path, 'blob', hash);

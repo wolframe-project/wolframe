@@ -15,7 +15,7 @@ function read(doc: Y.Doc, id: string): Entry | null {
 }
 
 /** Makes a text like `to`, touching only what differs: cursors in the rest stay. */
-function rewrite(text: Y.Text, to: string) {
+export function rewrite(text: Y.Text, to: string) {
 	for (const e of edits(text.toString(), to).reverse()) {
 		text.delete(e.from, e.to - e.from);
 		text.insert(e.from, e.insert);

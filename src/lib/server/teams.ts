@@ -4,6 +4,7 @@ import { isName } from '#lib/package.ts';
 import { access, Refused, TEAM } from './access.ts';
 import { db, now } from './db.ts';
 import { setOwner } from './docs.ts';
+import { ownerGone } from './git/store.ts';
 import { claim, namespaceOf } from './namespace.ts';
 
 export type TeamRole = 'admin' | 'write' | 'read';
@@ -28,6 +29,12 @@ export function mayPut(user: string, owner: string): boolean {
 	if (owner === user) return true;
 	const id = teamId(owner);
 	return !!id && ['admin', 'write'].includes(roleIn(user, id) ?? '');
+}
+
+/** Is what belongs to `owner` this user's to decide about: is it them, or a team they are admin of? */
+export function decides(user: string, owner: string): boolean {
+	const id = teamId(owner);
+	return id ? roleIn(user, id) === 'admin' : owner === user;
 }
 
 /** The teams the user is in. */
@@ -124,6 +131,7 @@ export function deleteTeam(user: string, id: string) {
 		db.run('DELETE FROM package_teams WHERE team = ?', [id]);
 		db.run('DELETE FROM teams WHERE id = ?', [id]);
 	})();
+	ownerGone(teamKey(id));
 }
 /** Adds somebody, or changes their role. */
 export function setTeamMember(user: string, id: string, name: string, role: TeamRole) {

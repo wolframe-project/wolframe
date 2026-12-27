@@ -31,9 +31,16 @@ const shown = ({ n, user, display, color, cursor, file }: Entry): Tab => ({
 	file
 });
 
-/** To everybody who has the document open. */
-export function tell(doc: string, event: string, data: unknown, except?: string) {
-	for (const [key, t] of rooms.get(doc) ?? []) if (key !== except) t.say(event, data);
+/** To everybody who has the document open (and is one of `whom`). */
+export function tell(
+	doc: string,
+	event: string,
+	data: unknown,
+	except?: string,
+	whom: (user: string) => boolean = () => true
+) {
+	for (const [key, t] of rooms.get(doc) ?? [])
+		if (key !== except && whom(t.user)) t.say(event, data);
 }
 
 /** A tab's stream begins. Returns what to call when it ends; `now`: they may not come back. */

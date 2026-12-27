@@ -18,6 +18,9 @@ RUN DATA_DIR=/tmp/data bun run build
 
 FROM oven/bun:1.4.5-slim
 WORKDIR /app
+# what the server uses for repositories
+RUN apt-get update && apt-get install -y --no-install-recommends git openssh-client \
+  && rm -rf /var/lib/apt/lists/*
 ENV NODE_ENV=production DATA_DIR=/data PORT=3000
 COPY --from=build /app/build ./build
 RUN mkdir -p /data && chown bun:bun /data

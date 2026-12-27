@@ -8,6 +8,8 @@ const MAX_FILES = 2000;
 const MAX_BYTES = 200 * 2 ** 20;
 const TEXT = /\.(typ|bib|csv|json|ya?ml|toml|txt|md|xml|csl)$/i;
 
+/** Is it a file to edit, going by its name? */
+export const isTextName = (path: string) => TEXT.test(path);
 /** The file as text if it is one to edit, else null. */
 export function asText(path: string, bytes: Uint8Array): string | null {
 	if (!TEXT.test(path)) return null;

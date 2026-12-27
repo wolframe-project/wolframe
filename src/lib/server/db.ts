@@ -128,6 +128,21 @@ db.run(`CREATE TABLE IF NOT EXISTS runs (
 	seconds INTEGER NOT NULL, data TEXT NOT NULL
 )`);
 db.run('CREATE INDEX IF NOT EXISTS runs_doc ON runs (doc, user, at)');
+// repositories (`git/store.ts`): of a single document (`doc`), or with all of an owner's (`owner`)
+db.run(`CREATE TABLE IF NOT EXISTS repos (
+	id TEXT PRIMARY KEY, owner TEXT UNIQUE, doc TEXT UNIQUE, url TEXT NOT NULL, web TEXT, branch TEXT,
+	host_key TEXT, host_ok INTEGER NOT NULL DEFAULT 0, public_key TEXT NOT NULL,
+	head TEXT, remote TEXT, looked TEXT, by TEXT NOT NULL, at TEXT NOT NULL,
+	CHECK ((owner IS NULL) != (doc IS NULL))
+)`);
+db.run(`CREATE TABLE IF NOT EXISTS repo_docs (
+	repo TEXT NOT NULL, doc TEXT NOT NULL, folder TEXT, there TEXT, files TEXT NOT NULL,
+	PRIMARY KEY (repo, doc)
+)`);
+// what stands in somebody's commits
+db.run(
+	'CREATE TABLE IF NOT EXISTS git_people (user TEXT PRIMARY KEY, name TEXT NOT NULL, email TEXT NOT NULL)'
+);
 // one row per file, and one with an empty path for the title
 db.run(`CREATE VIRTUAL TABLE IF NOT EXISTS fts USING fts5 (
 	doc UNINDEXED, path UNINDEXED, text, tokenize = 'unicode61 remove_diacritics 2'

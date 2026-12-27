@@ -13,6 +13,7 @@ import {
 import { asText, type Packed } from '#lib/zip.ts';
 import { RANK_IN_SQL, TEAM, type Role } from './access.ts';
 import { blobPath, db, now, putBlob, reclaimBlob } from './db.ts';
+import { documentGone } from './git/store.ts';
 import { manifest } from './manifest.ts';
 import { namespaceOf } from './namespace.ts';
 
@@ -425,6 +426,7 @@ export function purge() {
 		clearTimeout(waiting.get(id));
 		waiting.delete(id);
 		forget(id);
+		documentGone(id);
 		db.transaction(() => {
 			for (const t of [
 				...['updates', 'snapshots', 'members', 'doc_blobs', 'fts', 'placed', 'pictures'],
