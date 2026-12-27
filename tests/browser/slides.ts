@@ -538,6 +538,32 @@ await run([
 		}
 	],
 	[
+		'with a second screen the slides window goes there by itself',
+		async (page, app) => {
+			const user = person(page, 'tom');
+			const id = await make(app, user, { 'main.typ': PLAIN });
+			// as Chrome has it, with two screens
+			await page.addInitScript(() => {
+				const own = { availLeft: 0, availTop: 0, availWidth: 1440, availHeight: 900 };
+				const beamer = { availLeft: 1440, availTop: 0, availWidth: 1920, availHeight: 1080 };
+				const w = window as any;
+				Object.defineProperty(screen, 'isExtended', { value: true });
+				w.getScreenDetails = async () => ({
+					screens: [{ ...beamer, isPrimary: true }, own, beamer],
+					currentScreen: null
+				});
+				const open = window.open.bind(window);
+				w.open = (url: string, name: string, how: string) => ((w.how = how), open(url, name, how));
+			});
+			const p = await presenter(watched(page), app, user, id);
+			await open(p);
+			match(
+				await p.evaluate(() => (window as any).how),
+				/left=0,top=0,width=1440,height=900,fullscreen/
+			);
+		}
+	],
+	[
 		'readers can present, others can’t, and a slides window alone shows nothing',
 		async (page, app) => {
 			const [owner, reader, stranger] = ['pia', 'rob', 'sam'].map((n) => person(page, n));

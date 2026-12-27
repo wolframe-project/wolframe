@@ -2,6 +2,12 @@
 
 Newest first. Each entry says what changed, whether existing data keeps working, and what to do when upgrading.
 
+## 2026-12-27: Round 9, slides
+
+**No action needed.** The database is extended at the first start. An older version of Wolframe still runs with it.
+
+- New table `runs`: how long somebody took for each slide of a talk (`data`, JSON: title and seconds). The last 50 of each user and document; deleted with the document.
+
 ## 2026-12-27: Feedback
 
 **No action needed.** The database is extended at the first start. The button is only there if `ADMIN_GROUP` is set. The proxy has to let 61 MB through (`client_max_body_size`; the README's 128m is enough).

@@ -1,6 +1,6 @@
 # Wolframe
 
-Typst editor: SvelteKit (client-side only) + Bun + SQLite, Typst as WASM in a worker, Yjs for the text. Design and plans are in `docs/superpowers/`, the approved look in `docs/design-round-1.md` to `docs/design-round-8.md` and `docs/design-feedback-help.md`.
+Typst editor: SvelteKit (client-side only) + Bun + SQLite, Typst as WASM in a worker, Yjs for the text. Design and plans are in `docs/superpowers/`, the approved look in `docs/design-round-1.md` to `docs/design-round-9.md` and `docs/design-feedback-help.md`.
 
 Run everything through `nix develop -c …`. Only bun, all dependencies are devDependencies (the build bundles them). Checks are listed in `README.md`.
 
@@ -13,6 +13,7 @@ Run everything through `nix develop -c …`. Only bun, all dependencies are devD
 - The admin routes (`server/admin.ts`, `ADMIN_GROUP`) are the one exception to `access()`: they only read documents and change nothing but `feedback`, and for anybody else they are a 404.
 - Nothing is sent with feedback that its dialog doesn't show: what it shows and what is sent is the same object (`along` in `feedback.svelte.ts`). Text of the document only as the lines with errors, or as the copy with its tick. Admins only ever see it as text.
 - A new feature that can't be seen at once gets an entry in `src/lib/help.ts`, and its keys a line in the README: `tests/help.test.ts` compares them.
+- Notes, times and messages are only for who presents: the slides window (`d/[id]/slides`) gets pages, images, strokes and the pointer (`Message` in `stage.ts`), nothing else, and `+layout.svelte` shows no toast or dialog there. `runs` are only ever the user's own.
 - A release (`releases`) is never changed or deleted, and outlives its document. Only `src/lib/server/own.ts` decides who gets which package, with `reach.ts` for where it may be used: the importing document counts (`?doc=`), not who reads it. What it has used (`uses`) it keeps. Not there, not released and not yours give the same 404.
 - Changes of the database or of the shape of a document go into `MIGRATIONS.md`.
 - Tests, dev servers and builds get a scratch `DATA_DIR`.
@@ -40,6 +41,7 @@ Run everything through `nix develop -c …`. Only bun, all dependencies are devD
 - `src/lib/here.ts` + `server/here.ts`: who has a document open, and where. Only in memory; names come from the server.
 - `src/lib/feedback.svelte.ts` + `Feedback.svelte`: the feedback dialog, once in `+layout.svelte`. A page says what it is with `hereIs()` (`about.ts` puts it together), `trail.ts` remembers the tab's last errors. `report.ts` is what both sides know, `server/feedback.ts` keeps it, `/admin/feedback` shows it.
 - `src/lib/help.ts` + `Help.svelte`: the help; `Tour.svelte` goes to the places marked with `data-tour`.
+- `core/src/slides.rs` finds slides, steps and notes. `src/lib/present.svelte.ts` is to `/d/[id]/present` what `workspace.svelte.ts` is to a document: it freezes the document, draws all pages at the start and tells the slides window (`stage.ts`: what both say; `talk.ts`: going on and the keys; `times.ts`: time per slide; `drawn.ts`: pages and their shared images; `screens.ts`: where the window goes). The components are in `components/talk`. `unsent.ts` keeps times the server doesn't have yet.
 - `src/lib/library.svelte.ts` + `DocList.svelte`: the documents page. `placeOf()` says whether a document is the user's, shared with them, or a team's.
 
 ## Good to know
@@ -68,5 +70,7 @@ Run everything through `nix develop -c …`. Only bun, all dependencies are devD
 - Blobs are kept by three tables: `doc_blobs`, `releases` and `feedback`. `cleanBlobs()` and `reclaimBlob()` (`server/db.ts`) must know every one, or a blob is deleted, or handed to whoever knows its hash.
 - What the browser asks the server for past `api()` goes through `noted()` (`trail.ts`), so that feedback shows what failed.
 - The browser tests start with the tour already offered (`app-server.ts`).
+- Slides: once drawn, nothing during a talk may need the server, the compiler or the editor's tab.
+- Firefox needs half a second for each megabyte of images inside an SVG, on every page: slides share theirs (`drawn.ts`). Before believing a slow time in Firefox, measure an empty page and the version before: macOS sometimes runs the test browser at background priority, four times slower.
 - The content security policy is in `vite.config.ts`; the browser tests fail when it blocks something.
 - `sed` inside `nix develop` may be GNU's, outside it is the Mac's.

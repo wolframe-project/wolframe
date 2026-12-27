@@ -128,3 +128,9 @@ Nothing with a screen is built before Markus's OK.
 - Placing on the second screen can't be tested here with two real screens in a browser test: the calls are tested with made-up screens, and **Markus tries it once with a projector or monitor**, in Firefox and Chrome.
 - One of Markus's own decks (`BA2026/final-talk`, Touying 0.8.0), copied into a scratch document: slides, steps and titles are right.
 - The other browser suites, and the typing benchmark compared with the last one (Firefox 77 ms, Chromium 71 ms).
+
+## Changed while building
+
+- **No comparison during the talk** (Markus: it puts pressure on). What a slide took before is only shown afterwards, beside the last talk, the average, or nothing; `times.ts` has no "ahead or behind".
+- **Touying's slides** are found by its `touying-new-slide`, not by the `pdfpc` marks, which are wrong for slides that run over.
+- **`Page.svelte` stays as it is.** Slides have `Slide.svelte`: images are taken out of the pages (`drawn.ts`) and shared, or Firefox needs a second and more for some pages. Canvases painted ahead were measured and gain nothing: a slide costs about 11 ms, the rest is the browser's own frame.

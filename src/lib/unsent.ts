@@ -38,7 +38,7 @@ export async function send(user: string) {
 			() => 200,
 			(e: { status?: number }) => e.status ?? 0
 		);
-		if (status === 200 || (status >= 400 && status < 500 && status !== 401)) drop(user, run.id);
+		if ([200, 400, 404, 413].includes(status)) drop(user, run.id);
 	}
 }
 /** Nothing of a talk stays when somebody signs out. */

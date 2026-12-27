@@ -13,6 +13,7 @@ A self-hosted editor for [Typst](https://typst.app): text on the left, the finis
 - For long documents: an outline with word counts, find and replace in all files, sources by author, title or DOI, spell check for German and English, new names for labels, functions and files everywhere at once
 - Keeps working offline or after the login has ended, and sends the rest later
 - Help in the editor with every feature and its keys, and a short tour; a button on every page to tell the admins what is wrong or missing
+- Slides (Touying, Polylux or plain pages): present from the browser, with a window of your own for notes, the next step and the time
 - PDF export
 
 For Firefox and Chrome. Safari was much slower in tests ([measurements](docs/round-0.md)).
@@ -66,6 +67,30 @@ A table is normal text. A right click in one and "Edit table…" opens a window 
 - **A new name** isn't given if something else would then mean something else. Calls that can't be followed (a function that is itself a parameter, or in a dictionary) keep the old name of a parameter; the field says so. If a file gets another name or folder, the paths to it in the text change too.
 - **Sources** come from [Crossref](https://www.crossref.org), which can take some seconds. The server asks, and sends only what was typed. A new one goes into the `.bib` file of the document; without one, `refs.bib` and the bibliography at the end of the main file are made. Sources in a `.yml` file can be cited, but not added to.
 - **Spelling** is checked in the browser, no text is sent anywhere. The language is that of `#set text(lang: "de")`, otherwise English; in German text English words are fine too, other languages aren't checked. Words added to a document hold for everybody who writes in it. The ⋯ menu switches it off for this browser. The server downloads the dictionaries once.
+
+## Slides
+
+"Present" at the top (for a document with slides) or in the ⋯ menu opens the presenter's window: the slide, the next step, your notes, the time. "Open the slides" there opens the window for the projector. Everybody who can open a document can present it.
+
+- **On the projector:** Chrome puts the window on the second screen by itself, once you have allowed it. In Firefox drag it there and press F. With one screen, "Present here" shows the slides in full screen, without notes.
+- **The slides stay as they were at the start**, whoever goes on writing; "Take over" fetches the changes. Once they are there, the talk needs no internet, and either window can be loaded again.
+- **Notes:** `#speaker-note[…]` with Touying, `#metadata("…") <speaker-note>` everywhere else, also with Polylux, whose own notes don't work with Typst 0.15. "Insert a speaker note" in quick open writes the right one. Leave Touying's `show-notes-on-second-screen` off: it prints them beside the slide.
+- **Time:** "End" shows how long each slide took, beside your last talk or the average of all. The steps of a slide count together. Only you can see it; talks under 30 seconds aren't kept.
+
+The keys are the same in both windows, so a clicker works in either:
+
+| Keys during a talk               | What they do                                                |
+| -------------------------------- | ----------------------------------------------------------- |
+| → ↓ Space Page Down, ← ↑ Page Up | The next step, the one before                               |
+| Shift+→, Shift+←                 | The next slide, the one before, past the steps              |
+| A number and Enter               | To this slide                                               |
+| Home, End                        | To the first, the last slide                                |
+| O                                | All slides                                                  |
+| B or `.`                         | The projector is black                                      |
+| L, D, M                          | Laser pointer, pen, magnifier; again or Escape puts it away |
+| Ctrl+Z, E                        | Takes back the last stroke, wipes the slide                 |
+| S, P, R                          | Starts, pauses, resets the time                             |
+| F                                | Full screen                                                 |
 
 ## Writing together
 
@@ -229,6 +254,7 @@ bun tests/browser/app.ts             # documents, files, top bar
 bun tests/browser/history.ts         # earlier versions, going back, the admin's archive
 bun tests/browser/together.ts        # several people at once: sharing, teams, cursors
 bun tests/browser/feedback.ts        # feedback, the admins' list, help and tour
+bun tests/browser/slides.ts          # presenting: both windows, notes, times
 bun bench/editor.ts firefox thesis   # how fast a page follows a letter (`together`: while somebody else writes, `hint`: with the parameters shown)
 ```
 
