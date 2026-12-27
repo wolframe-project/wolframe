@@ -17,6 +17,10 @@ const standard = {
 	darkPages: false,
 	/** The tour of the editor was offered: taken, or not wanted. */
 	toured: false,
+	/** Of the notes in the presenter's window, in pixels. */
+	notesSize: 20,
+	/** With what the times of a talk are compared. */
+	compare: 'average' as 'last' | 'average' | 'nothing',
 	sort: 'edited' as 'edited' | 'title'
 };
 

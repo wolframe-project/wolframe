@@ -125,6 +125,13 @@ export function addWord(doc: Y.Doc, word: string) {
 	if (word.trim() && word.length <= 100) doc.getMap('words').set(word, true);
 }
 
+/** The id of the file to compile: the one that was chosen, or what looks like it. */
+export function mainOf(all: FileEntry[], chosen: string | null | undefined): string {
+	if (all.some((f) => f.id === chosen)) return chosen!;
+	const path = guessMain(all.map((f) => f.path));
+	return all.find((f) => f.path === path)?.id ?? '';
+}
+
 /** The file to compile: `main.typ`, else the only `.typ` at the top, else the first. */
 export function guessMain(paths: string[]): string | null {
 	const typ = paths.filter((p) => p.endsWith('.typ')).sort();

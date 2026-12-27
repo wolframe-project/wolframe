@@ -14,6 +14,7 @@
 	import Package from '@lucide/svelte/icons/package';
 	import PanelLeft from '@lucide/svelte/icons/panel-left';
 	import PanelRight from '@lucide/svelte/icons/panel-right';
+	import PresentationIcon from '@lucide/svelte/icons/presentation';
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
 	import Search from '@lucide/svelte/icons/search';
 	import Settings2 from '@lucide/svelte/icons/settings-2';
@@ -22,6 +23,7 @@
 	import TextAlignStart from '@lucide/svelte/icons/text-align-start';
 	import TextQuote from '@lucide/svelte/icons/text-quote';
 	import UserPlus from '@lucide/svelte/icons/user-plus';
+	import StickyNote from '@lucide/svelte/icons/sticky-note';
 	import WifiOff from '@lucide/svelte/icons/wifi-off';
 	import type { Component } from 'svelte';
 	import { toast } from 'svelte-sonner';
@@ -33,6 +35,8 @@
 	import { feedback, news } from '#lib/feedback.svelte.ts';
 	import { leave } from '#lib/people.ts';
 	import { prefs, remember } from '#lib/prefs.svelte.ts';
+	import { present } from '#lib/presenting.ts';
+	import { isTouying, newNote } from '#lib/speak.ts';
 	import type { Workspace } from '#lib/workspace.svelte.ts';
 	import AccountMenu from './AccountMenu.svelte';
 	import Avatar from './app/Avatar.svelte';
@@ -162,7 +166,42 @@
 		run
 	});
 	const canShare = $derived(!!ws.info && !!ws.sync.role);
+	// ---- slides ----
+
+	const slides = $derived(!!ws.compiler?.presentable);
+	const start = () => present(ws.sync.id);
+	/** Where the cursor is: asked for ahead, a window may only be opened by the click itself. */
+	let cursorPage = 0;
+	$effect(() => {
+		const { selection, compiler } = ws;
+		if (!slides || !selection || !compiler || compiler.busy) return;
+		const f = ws.files.find((f) => f.id === selection.id);
+		const t = setTimeout(async () => {
+			// a note isn't printed anywhere: then the last thing before it that is
+			let pos = selection.ranges[0][0];
+			const text = f?.text?.toString() ?? '';
+			for (let i = 0; f && i < 30 && pos >= 0 && !compiler.busy; i++) {
+				const found = await compiler.fromCursor('/' + f.path, pos);
+				if (found?.length) return void (cursorPage = found[0].page);
+				pos = text.lastIndexOf('\n', pos - 1);
+				if (pos <= 0) return;
+			}
+		}, 200);
+		return () => clearTimeout(t);
+	});
+	async function note() {
+		const { view, file, compiler } = ws;
+		if (!view || !file || !compiler) return;
+		const { head } = view.state.selection.main;
+		const code = (await compiler.mode('/' + file.path, head)) === 'code';
+		if (ws.view !== view || ws.file !== file || view.state.selection.main.head !== head) return;
+		const { edit, at } = newNote(view.state, isTouying(ws.sync.doc), code);
+		ws.change([edit], 'note');
+		view.dispatch({ selection: { anchor: at }, scrollIntoView: true });
+		view.focus();
+	}
 	const inMenu = $derived([
+		...(slides ? [] : [command('Present', PresentationIcon, start)]),
 		...(ws.sync.role && !ws.readOnly ? [command('History', HistoryIcon, history)] : []),
 		command('Download as ZIP', Archive, zip),
 		command(`Make a copy${team && !putTeam ? ' of my own' : ''}`, Copy, copy),
@@ -174,15 +213,22 @@
 		return [
 			command('Format this file', TextAlignStart, () => void format(ws, true)),
 			...(here ? [command('Edit table…', Table2, () => void ws.editTable())] : []),
-			command('Insert a table…', Table2, () => ws.insertTable())
+			command('Insert a table…', Table2, () => ws.insertTable()),
+			command('Insert a speaker note', StickyNote, note)
 		];
 	};
 	const commands = $derived.by(() => {
+		const presenting = [
+			...(slides ? [command('Present', PresentationIcon, start)] : []),
+			command('Present from this slide', PresentationIcon, () => present(ws.sync.id, cursorPage))
+		];
 		const zipAt = inMenu.findIndex((c) => c.Icon === (Archive as Component)) + 1;
 		const seen = (on: boolean) => (on ? 'Hide' : 'Show');
 		return [
 			...(making ? [] : [command('Download the PDF', Download, pdf)]),
-			...inMenu.slice(0, zipAt),
+			...inMenu.slice(0, slides ? 0 : 1),
+			...presenting,
+			...inMenu.slice(slides ? 0 : 1, zipAt),
 			...(canShare ? [command('Share…', UserPlus, () => (sharing = true))] : []),
 			command('Find in all files', Search, findAll),
 			...(ws.readOnly ? [] : [command('Find a source…', TextQuote, () => ws.cite())]),
@@ -283,6 +329,11 @@
 		<Button class="text-[13px]" onclick={signIn}>Sign in</Button>
 	{:else if ws.sync.status === 'refused' && ws.sync.unsent}
 		<Button class="text-[13px]" onclick={keep}>Keep my changes…</Button>
+	{/if}
+	{#if slides}
+		<Button variant="outline" class="text-[13px]" onclick={start}>
+			<PresentationIcon />Present
+		</Button>
 	{/if}
 	{#if canShare}
 		<Button

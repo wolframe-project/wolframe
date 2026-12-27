@@ -23,6 +23,7 @@ export const GROUPS = [
 	'Errors and tidying',
 	'Tables and colours',
 	'Long documents',
+	'Slides',
 	'Together, and earlier versions',
 	'Files and packages'
 ] as const;
@@ -211,6 +212,37 @@ export const HELP: Entry[] = [
 		keys: ['@'],
 		write: true,
 		also: 'bibliography reference cite crossref doi'
+	},
+	{
+		group: 'Slides',
+		title: 'Presenting',
+		text: '“Present” at the top, or in the ⋯ menu, opens a window for you with the next step, your notes and the time. “Open the slides” there opens the one for the projector. The slides stay as they were at the start, whoever goes on writing.',
+		also: 'talk presentation projector full screen touying polylux'
+	},
+	{
+		group: 'Slides',
+		title: 'Keys during a talk',
+		text: 'Arrows, Space or a clicker go on and back, with Shift past the steps of a slide. A number and Enter goes to that slide, `O` shows all of them, `B` makes the projector black. They do the same in both windows.',
+		also: 'overview jump next previous clicker presenter remote'
+	},
+	{
+		group: 'Slides',
+		title: 'Pointer, pen and magnifier',
+		text: '`L`, `D` and `M`, then the mouse on the slide; Escape puts it away. A drawing stays with its slide until the talk ends, and never gets into the document.',
+		also: 'laser draw annotate zoom enlarge'
+	},
+	{
+		group: 'Slides',
+		title: 'Notes for yourself',
+		text: '“Insert a speaker note” in quick open writes one: `#speaker-note[…]` with Touying, `#metadata("…") <speaker-note>` everywhere else. Leave `show-notes-on-second-screen` of Touying off, it prints them beside the slide.',
+		write: true,
+		also: 'speaker presenter pdfpc'
+	},
+	{
+		group: 'Slides',
+		title: 'How long each slide took',
+		text: '“End” shows it, beside your last talk or the average of all. Only you can see your talks.',
+		also: 'time timer rehearse statistics duration'
 	},
 	{
 		group: 'Together, and earlier versions',

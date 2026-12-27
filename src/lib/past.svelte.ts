@@ -5,7 +5,7 @@ import { api, attempt, Failed } from './api.ts';
 import { openCore, type Compiler } from './core/client.svelte.ts';
 import type { Place } from './core/types.ts';
 import { become } from './history.ts';
-import { files, guessMain, type FileEntry } from './project.ts';
+import { files, mainOf, type FileEntry } from './project.ts';
 import type { DocInfo } from './server/docs.ts';
 import type { Changed, Version } from './server/history.ts';
 import { holdOpen } from './signout.ts';
@@ -62,12 +62,7 @@ export class Past {
 		];
 	});
 	file = $derived(this.files.find((f) => f.id === this.open));
-	#main = $derived.by(() => {
-		const all = this.#now ? files(this.#now) : [];
-		if (all.some((f) => f.id === this.info?.main)) return this.info!.main!;
-		const path = guessMain(all.map((f) => f.path));
-		return all.find((f) => f.path === path)?.id ?? '';
-	});
+	#main = $derived(this.#now ? mainOf(files(this.#now), this.info?.main) : '');
 
 	/** What the compiler has: made equal to each version, so that it only lays out what differs. */
 	#shown = new Y.Doc();

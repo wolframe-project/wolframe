@@ -1,6 +1,7 @@
 // What the presenter's window and the one with the slides say to each other, over a `BroadcastChannel`
 // whose name is made up for each talk. Every place is a share of the slide (0 to 1), so that it is the
 // same one in both, however large they are. The notes and the times are never sent.
+import type { Sheet } from './drawn.ts';
 import type { Action } from './talk.ts';
 
 export type Point = [x: number, y: number];
@@ -24,16 +25,18 @@ export type Show = {
 export type FromPresenter =
 	/** Answered with `here`. */
 	| { is: 'there' }
-	| { is: 'page'; deck: number; page: number; width: number; height: number; svg: string }
+	/** An image that pages have; all of them come before the pages. */
+	| { is: 'image'; deck: number; image: number; blob: Blob }
+	| ({ is: 'page'; deck: number; page: number } & Sheet)
 	| ({ is: 'show' } & Show)
 	/** Those of the slide that is shown. */
 	| { is: 'strokes'; strokes: Stroke[] }
-	| { is: 'more'; points: Point[] }
 	| { is: 'end' };
 export type FromStage =
-	/** `deck`: whose pages it has; null: none. */
+	/** `deck`: whose pages it has; null: none. Also when that or the full screen changes. */
 	| { is: 'here'; deck: number | null; full: boolean }
 	| { is: 'action'; action: Action }
+	/** `at`: a share of what the window shows, also while that is only a part of the slide. */
 	| { is: 'mouse'; what: Mouse; at: Point }
 	| { is: 'closed' };
 export type Mouse = 'move' | 'down' | 'up' | 'out';
@@ -118,6 +121,8 @@ export function fromPresenter(data: unknown): FromPresenter | null {
 			case 'there':
 			case 'end':
 				return true;
+			case 'image':
+				return count(m.deck) && count(m.image) && m.blob instanceof Blob;
 			case 'page':
 				return (
 					count(m.deck) && count(m.page) && m.width > 0 && m.height > 0 && typeof m.svg === 'string'
@@ -133,8 +138,6 @@ export function fromPresenter(data: unknown): FromPresenter | null {
 				);
 			case 'strokes':
 				return Array.isArray(m.strokes) && m.strokes.every(isStroke);
-			case 'more':
-				return Array.isArray(m.points) && m.points.every(isPoint);
 		}
 		return false;
 	};

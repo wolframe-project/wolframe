@@ -11,7 +11,7 @@ import type { Place } from './core/types.ts';
 import type { Edit } from './edits.ts';
 import { placeOf, spotAt, type Spot } from './editor/spot.ts';
 import { nearest } from './package.ts';
-import { files, guessMain, rename, type FileEntry } from './project.ts';
+import { files, mainOf, rename, type FileEntry } from './project.ts';
 import type { DocInfo } from './server/docs.ts';
 import type { OwnPackage, Status } from './server/own.ts';
 import { firstPage } from './picture.ts';
@@ -64,12 +64,7 @@ export class Workspace {
 	/** Where the cursor is; the preview only moves if that can't be seen. */
 	follow = $state.raw<Place[] | null>(null);
 
-	main = $derived.by(() => {
-		const main = this.files.find((f) => f.id === this.info?.main);
-		if (main) return main.id;
-		const path = guessMain(this.files.map((f) => f.path));
-		return this.files.find((f) => f.path === path)?.id ?? '';
-	});
+	main = $derived(mainOf(this.files, this.info?.main));
 	file = $derived(this.files.find((f) => f.id === this.open));
 
 	/** Finding in all files: open or not, what for, and what was found. */

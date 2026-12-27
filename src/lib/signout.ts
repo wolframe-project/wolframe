@@ -3,6 +3,7 @@ import { choose } from './choice.svelte.ts';
 import { feedback } from './feedback.svelte.ts';
 import type { DocInfo } from './server/docs.ts';
 import { copies, dropCopy } from './sync.ts';
+import { forget } from './unsent.ts';
 
 const CHANNEL = 'wolframe:signout';
 let channel: BroadcastChannel | undefined;
@@ -59,6 +60,7 @@ export async function signOut(user: string, logout: string, close?: () => Promis
 	}
 	await close?.();
 	feedback.forget();
+	forget();
 	// the other tabs leave too, and may leave something unsent behind just now
 	others().postMessage(user);
 	await allClosed(user);

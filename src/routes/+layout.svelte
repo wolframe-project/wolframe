@@ -1,5 +1,6 @@
 <script lang="ts">
 	import './layout.css';
+	import { page } from '$app/state';
 	import { ModeWatcher } from 'mode-watcher';
 	import ChoiceDialog from '#lib/components/app/ChoiceDialog.svelte';
 	import Feedback from '#lib/components/Feedback.svelte';
@@ -7,13 +8,17 @@
 	import { feedback, lookForNews, news } from '#lib/feedback.svelte.ts';
 	import { onSignOut } from '#lib/signout.ts';
 	import { note } from '#lib/trail.ts';
+	import { forgetTalks } from '#lib/unsent.ts';
 	import type { LayoutProps } from './$types';
 
 	let { data, children }: LayoutProps = $props();
+	/** Everybody sees this window: nothing but the slides may ever be in it. */
+	const projector = $derived(page.route.id === '/d/[id]/slides');
 	$effect(() => {
 		const { user, logout } = data;
 		return onSignOut(user.name, () => {
 			feedback.forget();
+			forgetTalks();
 			if (logout) location.href = logout;
 		});
 	});
@@ -33,7 +38,9 @@
 
 <!-- its script for the first moment would be blocked by our policy; app.html says it instead -->
 <ModeWatcher disableHeadScriptInjection />
-<Toaster position="bottom-center" />
-<ChoiceDialog />
-<Feedback />
+{#if !projector}
+	<Toaster position="bottom-center" />
+	<ChoiceDialog />
+	<Feedback />
+{/if}
 {@render children()}
