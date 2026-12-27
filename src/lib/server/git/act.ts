@@ -11,7 +11,7 @@ import {
 	anything,
 	commit,
 	connect,
-	described_,
+	shown,
 	disconnect,
 	docsOf,
 	type For,
@@ -148,7 +148,7 @@ export async function show(event: Event): Promise<Response> {
 			...(await status(repo, doc ?? undefined)),
 			busy: running(repo.id)?.what ?? null
 		},
-		pending: pending && described_(pending),
+		pending: pending && shown(pending),
 		owner
 	};
 	return Response.json(answer, fresh);
@@ -167,7 +167,7 @@ export async function join(event: Event): Promise<Response> {
 	const w = owning(event);
 	notTooOften(w.user.name);
 	try {
-		return Response.json(described_(await connect(w.user.name, w.for, String(url ?? ''))));
+		return Response.json(shown(await connect(w.user.name, w.for, String(url ?? ''))));
 	} catch (e) {
 		if (e instanceof Refused) error(409, e.message);
 		throw e;

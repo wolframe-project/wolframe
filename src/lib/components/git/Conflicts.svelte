@@ -200,7 +200,7 @@
 								>{s.after ?? ''}</span
 							></pre>
 					{:else if s.bytes}
-						<div class="bg-ground min-h-0 flex-1 p-4.5">
+						<div class="min-h-0 flex-1 bg-(--ground) p-4.5">
 							<Bytes path={at.path} hash={s.bytes} {load} />
 						</div>
 					{:else}

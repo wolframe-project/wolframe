@@ -265,6 +265,20 @@ export const HELP: Entry[] = [
 		also: 'offline save saved signed out'
 	},
 	{
+		group: 'Together, and earlier versions',
+		title: 'Your own repository, with Git',
+		text: '⋯ and “Git…” connects a document you own with GitHub, GitLab or another server. Then commit, push and pull by hand; a dot at the button says that something isn’t there yet.',
+		write: true,
+		also: 'backup github gitlab commit push pull sync conflict'
+	},
+	{
+		group: 'Together, and earlier versions',
+		title: 'All documents in one repository',
+		text: 'On the documents page: ⋯ and “Git for my documents…”. Each document gets a folder; the admins of a team can do the same for the team.',
+		write: true,
+		also: 'backup github gitlab git'
+	},
+	{
 		group: 'Files and packages',
 		title: 'Which file the pages come from',
 		text: 'The one marked “main”. ⋯ at another file and “Use as main file” changes it.',

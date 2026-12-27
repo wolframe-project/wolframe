@@ -60,7 +60,10 @@ export async function list(repo: string, commit: string | null) {
 	const entries: Entry[] = [];
 	const trees = new Set<string>();
 	if (!commit) return { entries, trees };
-	const { out } = await git(['ls-tree', '-r', '-t', '-l', '-z', '--full-tree', commit], { repo });
+	const { out } = await git(['ls-tree', '-r', '-t', '-l', '-z', '--full-tree', commit], {
+		repo,
+		most: 2 ** 24 // some 200,000 files: a small repository can unpack to millions
+	});
 	for (const line of out.toString('latin1').split('\0')) {
 		if (!line) continue;
 		const tab = line.indexOf('\t');

@@ -60,7 +60,7 @@
 	const pushed = $derived.by((): [string, string] => {
 		if (!info) return ['', ''];
 		if (!info.ahead)
-			return ['Nothing to push', info.log.length ? `all at ${site}` : 'nothing committed yet'];
+			return ['Nothing to push', info.log.length ? `all at ${site}` : 'no commits yet'];
 		const more = info.behind
 			? 'pull first'
 			: repo!.shared
@@ -114,7 +114,7 @@
 			if (wide) e.preventDefault();
 		}}
 		class={[
-			'flex max-h-[calc(100dvh-60px)] flex-col gap-0 overflow-hidden rounded-[14px] p-0 text-[13px] shadow-panel',
+			'flex max-h-[calc(100dvh-60px)] flex-col gap-0 overflow-hidden rounded-[14px] p-0 text-[13px] shadow-panel transition-none',
 			wide
 				? 'h-170 max-h-[calc(100dvh-40px)] max-w-[calc(100%-1.5rem)] sm:max-w-[min(1080px,calc(100%-1.5rem))]'
 				: git.view === 'name'
@@ -240,7 +240,7 @@
 										{#if git.trouble?.what === 'look'}
 											<Button
 												variant="outline"
-												class="h-7.5 text-[13px]"
+												class="-my-0.5 h-7.5 text-[13px]"
 												disabled={git.looking}
 												onclick={git.look}
 											>

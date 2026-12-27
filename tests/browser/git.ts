@@ -415,6 +415,8 @@ await run([
 			await w.getByRole('menuitem', { name: 'Name for commits…' }).click();
 			equal(await w.getByLabel('E-mail address').inputValue(), `${writer}@wolframe.invalid`);
 			await look(w, 'name');
+			const wide = (await win(w).boundingBox())!.width;
+			ok(wide <= 440, `${wide}: ${await win(w).getAttribute('class')}`);
 			await w.getByLabel('E-mail address').fill('no');
 			await button(w, 'Save').click();
 			await win(w).getByRole('alert').getByText('not an e-mail address').waitFor();

@@ -115,7 +115,7 @@ export const fingerprint = (key: string) =>
 		.digest('base64')
 		.replace(/=+$/, '')}`;
 
-export function described_(r: Repo): GitRepo {
+export function shown(r: Repo): GitRepo {
 	const a = address(r.url);
 	const known = a.host in KNOWN ? KNOWN[a.host] : null;
 	return {
@@ -478,7 +478,7 @@ export async function status(r: Repo, doc?: string): Promise<Omit<GitState, 'bus
 	const there = behind ? await commits(r, [r.remote!, ...(r.head ? [`^${r.head}`] : [])], 50) : [];
 	return {
 		...rest,
-		repo: { ...described_(r), folder: r.doc ? null : folder },
+		repo: { ...shown(r), folder: r.doc ? null : folder },
 		...{ ahead, behind, looked: r.looked },
 		aheadDocs: ahead && !r.doc ? await touched() : 0,
 		behindBy: [...new Set(there.map((c) => c.who))].slice(0, 3),
@@ -745,9 +745,9 @@ export const pull = (
 				if (!c.places.length) clean = c.files;
 			}
 			parts.push({ d, p, folder, doc, ours, theirs, merged: m.files, clean });
-			const files_ = effects(ours, m.files);
-			if (files_.length || m.places.length)
-				result.changes.push({ doc: d.id, title: d.title, files: files_ });
+			const touched = effects(ours, m.files);
+			if (touched.length || m.places.length)
+				result.changes.push({ doc: d.id, title: d.title, files: touched });
 			for (const c of m.places) {
 				const there = m.files.find((f) => f.path === c.path)?.theirs?.path ?? c.path;
 				const by = lastBy.get(folder ? `${folder}/${there}` : there);
@@ -821,7 +821,7 @@ async function apply(
 				const { oid } = theirs!;
 				if (!blobs.has(oid)) blobs.set(oid, writeBlob((await read(repo, [oid])).get(oid)!));
 			}
-	const done = parts.map((x) => ({ ...x, ...written_(x, blobs) }));
+	const done = parts.map((x) => ({ ...x, ...edited(x, blobs) }));
 
 	// the commit both sides meet in, and what is in it of each document
 	let head = r.remote!;
@@ -929,7 +929,7 @@ const inTree = (entries: Entry[], folder: string) =>
 const idThere = (p: Place, t: Item) => p.files.find((k) => k.path === t.path)?.id ?? '';
 
 /** The merged files as an edit of the document: only what differs, so that cursors stay. */
-function written_({ doc, ours, merged }: Part, blobs: Map<string, string>) {
+function edited({ doc, ours, merged }: Part, blobs: Map<string, string>) {
 	const before = Y.encodeStateVector(doc);
 	const ids = new Map<Item, string>();
 	const used: string[] = [];
@@ -954,12 +954,12 @@ function written_({ doc, ours, merged }: Part, blobs: Map<string, string>) {
 			if (t) ids.set(t, id);
 		}
 	});
-	const changed = !same_(before, Y.encodeStateVector(doc)) || merged.length !== ours.length;
+	const changed = !sameBytes(before, Y.encodeStateVector(doc)) || merged.length !== ours.length;
 	const update = changed || removed(ours, merged) ? Y.encodeStateAsUpdate(doc, before) : null;
 	doc.destroy();
 	return { update, ids, blobs: used };
 }
-const same_ = (a: Uint8Array, b: Uint8Array) => Buffer.compare(a, b) === 0;
+const sameBytes = (a: Uint8Array, b: Uint8Array) => Buffer.compare(a, b) === 0;
 const removed = (ours: Item[], merged: Merged[]) => {
 	const stay = new Set(merged.map((f) => f.ours));
 	return ours.some((o) => !stay.has(o));
@@ -983,6 +983,14 @@ export const docsOf = (r: Repo) => docsIn(r).map((d) => d.id);
 /** Packs them, and removes copies that belong to nothing. */
 export async function tidyRepos() {
 	if (!existsSync(GIT_DIR)) return;
+	// what an older version has left, which knows nothing of repositories
+	for (const { id } of db
+		.query<{ id: string }, []>(
+			`SELECT id FROM repos WHERE doc NOT IN (SELECT id FROM documents)
+			 OR (owner LIKE 'team:%' AND substr(owner, 6) NOT IN (SELECT id FROM teams))`
+		)
+		.all())
+		removeRepo(id);
 	for (const id of readdirSync(GIT_DIR)) {
 		const dir = join(GIT_DIR, basename(id));
 		try {

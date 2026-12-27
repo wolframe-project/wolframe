@@ -9,7 +9,7 @@ import { DATA_DIR } from '../db.ts';
 const MB = 2 ** 20;
 export const GIT_DIR = resolve(DATA_DIR, 'git');
 const LONGEST = 120_000;
-/** Of an answer; lists of files get longer than that only to do harm. */
+/** Of an answer. */
 const MOST = 64 * MB;
 /** Blocks of 512 bytes (in some shells 1024): no file gets larger than 1 GB, or 2. */
 const FILE_BLOCKS = 2 ** 21;
@@ -60,6 +60,8 @@ type Options = {
 	input?: string | Uint8Array;
 	env?: Record<string, string>;
 	timeout?: number;
+	/** Bytes of the answer. */
+	most?: number;
 	/** Exit codes that aren't failures. */
 	fine?: (code: number) => boolean;
 };
@@ -104,7 +106,8 @@ function start(command: string, args: string[], o: Options): Promise<Ran> {
 			o.timeout ?? LONGEST
 		);
 		p.stdout.on('data', (b: Buffer) => {
-			if ((size += b.length) > MOST) stop(new GitError('The repository is too large.', 'large'));
+			if ((size += b.length) > (o.most ?? MOST))
+				stop(new GitError('The repository is too large.', 'large'));
 			else out.push(b);
 		});
 		p.stderr.on('data', (b: Buffer) => (err = (err + b.toString()).slice(-8000)));

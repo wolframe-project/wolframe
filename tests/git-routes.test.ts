@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
@@ -6,6 +6,8 @@ import type { GitAnswer, GitDot, GitJob, GitPull, GitRepo } from '../src/lib/git
 import { gitServer } from './git-server.ts';
 import { start, type Server } from './server.ts';
 
+// (on a busy computer; at the limit Bun would also end the `sshd` of the other tests)
+setDefaultTimeout(60_000);
 let s: Server;
 let git: Awaited<ReturnType<typeof gitServer>>;
 beforeAll(async () => {

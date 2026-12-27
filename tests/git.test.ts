@@ -1,7 +1,7 @@
 import './setup.ts';
 import { existsSync, readdirSync, readFileSync, statSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test';
 import * as Y from 'yjs';
 import type { Choice, GitPull } from '../src/lib/git.ts';
 import { addBlob, addText, files, removeFile, rename } from '../src/lib/project.ts';
@@ -34,9 +34,12 @@ import {
 	tidyRepos
 } from '../src/lib/server/git/repo.ts';
 import { dirOf, ownRepo, repoById, sharedRepo } from '../src/lib/server/git/store.ts';
+import { git } from '../src/lib/server/git/run.ts';
 import { gitServer } from './git-server.ts';
 
 const bo: User = { name: 'bo', display: 'Bo' };
+// (on a busy computer; at the limit Bun would also end the `sshd` of the other tests)
+setDefaultTimeout(60_000);
 let server: Awaited<ReturnType<typeof gitServer>>;
 beforeAll(async () => void (server = await gitServer()));
 afterAll(() => server.down());
@@ -117,6 +120,43 @@ describe('connecting', () => {
 		await server.up();
 		await expect(push(id)).rejects.toMatchObject({ fault: 'host' });
 		expect(there.git('ls-remote', 'origin')).toBe('');
+	});
+	test('a server that says nothing is given up, with all that was started for it', async () => {
+		const begun = Date.now();
+		const { url } = server.repo();
+		const mark = crypto.randomUUID();
+		const slow = { env: { GIT_SSH_COMMAND: `sleep 30; : ${mark}` }, timeout: 500 };
+		await expect(git(['ls-remote', url], slow)).rejects.toMatchObject({ fault: 'away' });
+		expect(Date.now() - begun).toBeLessThan(5000);
+		await Bun.sleep(300); // (they need a moment to die)
+		const left = Bun.spawnSync(['ps', '-axo', 'pid,ppid,pgid,stat,command'])
+			.stdout.toString()
+			.split('\n')
+			.filter((l) => l.includes(mark))
+			.join('\n');
+		expect(left).toBe('');
+	});
+	test('a small repository that unpacks to millions of files does no harm', async () => {
+		const doc = make({ 'main.typ': 'x' });
+		const there = server.repo();
+		const run = (input: string, ...args: string[]) =>
+			Bun.spawnSync(['git', ...args], { cwd: there.work, stdin: Buffer.from(input) })
+				.stdout.toString()
+				.trim();
+		let kind = `100644 blob ${run('x', 'hash-object', '-w', '--stdin')}`;
+		for (let i = 0; i < 7; i++) {
+			const all = Array.from({ length: 10 }, (_, n) => `${kind}\tf${n}`).join('\n');
+			kind = `040000 tree ${run(`${all}\n`, 'mktree')}`;
+		}
+		const c = there.git('commit-tree', '-m', 'bomb', kind.split(' ')[2]).trim();
+		there.git('push', '-q', 'origin', `${c}:refs/heads/main`);
+		const r = await connect('bo', { doc }, there.url);
+		server.letIn(r.public_key);
+		const before = process.memoryUsage.rss();
+		const all = tested(r.id, fingerprint(r.host_key!));
+		await expect(all).rejects.toMatchObject({ fault: 'large' });
+		expect((process.memoryUsage.rss() - before) / 2 ** 20).toBeLessThan(200);
+		expect(texts(doc)).toEqual({ 'main.typ': 'x' });
 	});
 	test('disconnecting takes the key and the copy away', async () => {
 		const doc = make({ 'main.typ': 'x' });
@@ -744,6 +784,17 @@ describe('one repository for all documents', () => {
 		expect(existsSync(dirOf(id))).toBe(false);
 		expect(repoById(id)).toBeNull();
 		expect(sharedRepo('bo')).toBeNull();
+	});
+	test('at night: what an older version has left goes, what is used stays', async () => {
+		const [gone, stays] = [make({ 'main.typ': 'x' }), make({ 'main.typ': 'y' })];
+		const [a, b] = [await joined({ doc: gone }), await joined({ doc: stays })];
+		await commit(b.id, bo, 'x');
+		db.run('DELETE FROM documents WHERE id = ?', [gone]);
+		await tidyRepos();
+		expect(repoById(a.id)).toBeNull();
+		expect(existsSync(dirOf(a.id))).toBe(false);
+		await push(b.id);
+		expect(b.there.log()).toHaveLength(1);
 	});
 	test('titles that would be dangerous as a folder', async () => {
 		const { id, there } = await own('u7', {

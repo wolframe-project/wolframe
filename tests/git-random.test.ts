@@ -1,7 +1,7 @@
 // Both sides change things at random. In the end nothing that was written is missing, and both have
 // the same. SEED=… runs one again, ROUNDS=… more of them.
 import './setup.ts';
-import { afterAll, beforeAll, expect, test } from 'bun:test';
+import { afterAll, beforeAll, expect, setDefaultTimeout, test } from 'bun:test';
 import * as Y from 'yjs';
 import type { Choice } from '../src/lib/git.ts';
 import { addText, files, removeFile, rename } from '../src/lib/project.ts';
@@ -19,6 +19,8 @@ import { places, repoById } from '../src/lib/server/git/store.ts';
 import { gitServer } from './git-server.ts';
 
 const bo = { name: 'bo', display: 'Bo' };
+// (on a busy computer; at the limit Bun would also end the `sshd` of the other tests)
+setDefaultTimeout(60_000);
 let server: Awaited<ReturnType<typeof gitServer>>;
 beforeAll(async () => void (server = await gitServer()));
 afterAll(() => server.down());

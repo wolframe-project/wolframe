@@ -4,6 +4,7 @@ A self-hosted editor for [Typst](https://typst.app): text on the left, the finis
 
 - Writing together: share a document or work as a team, see each other's cursors, and who is in which file
 - A history: who changed what, with the changes marked and the pages of that time; bring back a version or a single file
+- Git: commit, push and pull a document, or all of them, with a repository of your own
 - Documents in folders, search in titles and text, ZIP in and out, a trash for 30 days
 - Several files per document, pictures, your own fonts, packages from Typst Universe
 - Own packages: write a layout once, `#import "@your-name/package:1.0.0"` in every document, start new ones from its template
@@ -116,6 +117,30 @@ A team always has an admin, and can only be deleted when it has no documents lef
 - **How long:** for ever, or as many days as `HISTORY_DAYS` says. Then older versions without a name are removed every night, after the backup, and text that was deleted before that is gone for good; named versions and releases stay. Pictures stay as long as their document, and so do the names of those who wrote a version. (The backups of the last 14 nights still have everything.)
 - Title and main file are always today's, and packages that aren't released are shown as they are now. What was written offline appears at the time it arrived.
 
+## Git
+
+A document can be kept in a repository of your own, as a backup or to work on it with other tools as well. Nothing happens by itself: commit, push and pull are three buttons. The Git button at the top is there once a document is connected, and has a dot while something isn't committed or pushed.
+
+**Connecting** is for the owner, or an admin of the team. "Git…" in the ⋯ menu connects one document, whose files are then at the top of the repository. "Git for my documents…" in the ⋯ menu of the documents page (for a team while it is open) connects all of them, with a folder for each that is named after its title; new ones are in it by themselves. A document with a repository of its own stays out of that one.
+
+1. **Make a repository**, best a private and empty one: at GitHub "New repository", without a README. One that has files already works too; the first pull brings both together.
+2. **Paste its address** as it is in the browser, `https://github.com/you/thesis`, or as `git@server:path.git`. Wolframe makes a key that is only for this repository.
+3. **Add the key there, with the right to write:**
+   - GitHub: the repository's Settings → Deploy keys → Add deploy key, tick "Allow write access"
+   - gitlab.com: Settings → Repository → Deploy keys, tick "Grant write permissions to this key"
+   - Another server: as a deploy key, or in `authorized_keys` of the user that Git signs in as. Wolframe shows the server's fingerprint first; compare it with what its admin says (`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` there)
+4. **"Test the connection"**, then commit and push.
+
+What to know about it:
+
+- **Who may use it:** everybody who can write in the document, if it has a repository of its own. The one with all documents is only for their owner, or the team's admins. Readers see nothing of Git, because it holds old text.
+- **Pulling** first shows what will change and merges what both sides have changed in different places. Where both have changed the same thing, you choose: Wolframe's, Git's or both. Until then nothing changes on either side. Uncommitted changes are no problem, and others can go on writing. The version before stays in the history as "Before pulling from Git".
+- **Never overwritten:** if the repository has something newer, Wolframe asks for a pull first.
+- **Your name in commits** can be changed in the ⋯ menu of the Git window. The address is made up until you enter one.
+- **What isn't in it:** the history, people and teams of Wolframe, own packages the document imports, and files whose name starts with a dot. In the other direction those, links, submodules and files over 50 MB stay in the repository, untouched.
+- **A folder deleted in Git** doesn't delete the document. One made there doesn't become a document.
+- **The key** lies on the server, not in its nightly backups of the database, and opens only this repository. Whoever administers the server could read it. "Disconnect…" deletes it there; remove it from the repository as well.
+
 ## Feedback
 
 The button with the speech bubble at the top of every page sends a problem, an idea or anything else to the admins. It is only there if `ADMIN_GROUP` is set.
@@ -165,7 +190,8 @@ A server with little memory (under about 4 GB free) may not manage that. `build/
 | `API_TOKEN`       | unset           | lets Commonplace list and search documents, see below; unset: it can't         |
 | `HISTORY_DAYS`    | unset           | versions without a name are removed after this many days; unset or `0`: never  |
 | `ADMIN_GROUP`     | unset           | this group reads the feedback and can download all documents; unset: no button |
-| `DATA_DIR`        | `/data`         | database, files, packages, fonts, dictionaries, backups                        |
+| `GIT_HOSTS`       | unset           | servers in the own network that repositories may be on, see below              |
+| `DATA_DIR`        | `/data`         | database, files, packages, fonts, dictionaries, keys for Git, backups          |
 | `PORT`            | `3000`          |                                                                                |
 | `TZ`              | the container's | backups are made after 3 o'clock                                               |
 | `DEV_USER`        | unset           | the user during development; ignored with `NODE_ENV=production`                |
@@ -226,9 +252,15 @@ echo "API_TOKEN=$(openssl rand -hex 32)" >> .env && docker compose up -d
 
 In Commonplace set `WOLFRAME_TOKEN` to the same value; its README names the other variables. The token can only read, but it reads the titles, the text and the first pages of **everybody's** documents, so keep it like a password. A user is known here after opening Wolframe once.
 
+### Git on the server
+
+The image needs `git` and `openssh-client`; both are in the `Dockerfile`. The server has to reach port 22 of the servers that repositories are on.
+
+Everybody who can sign in can type an address, so only public ones are allowed: otherwise they could knock at everything else in your network. For a server of your own there, name it: `GIT_HOSTS=git.home.example.com` or with a port, `GIT_HOSTS=10.0.0.5:2222`, several with commas.
+
 ### Data and backups
 
-`data/` holds `wolframe.db`, `blobs/` (pictures, fonts, PDFs and what came with feedback, by content), `packages/` and `fonts/` (downloaded, can be deleted) and `backups/`: the database of the last 14 nights. These are on the same disk, so **back up the whole folder** to another machine. To restore, stop the container and put a file from `backups/` in the place of `wolframe.db` (owned by uid 1000), and delete `wolframe.db-wal` and `-shm`. Browsers that have newer text send it again when the document is opened, and pictures uploaded in the last 14 days come back with it. A document made after the backup is only in the browser it was written in: open its address there, and the editor offers to save it as a new one.
+`data/` holds `wolframe.db`, `blobs/` (pictures, fonts, PDFs and what came with feedback, by content), `git/` (a copy of each connected repository and the key to it), `packages/` and `fonts/` (downloaded, can be deleted) and `backups/`: the database of the last 14 nights. These are on the same disk, so **back up the whole folder** to another machine. To restore, stop the container and put a file from `backups/` in the place of `wolframe.db` (owned by uid 1000), and delete `wolframe.db-wal` and `-shm`. Browsers that have newer text send it again when the document is opened, and pictures uploaded in the last 14 days come back with it. A document made after the backup is only in the browser it was written in: open its address there, and the editor offers to save it as a new one.
 
 The server downloads packages from `packages.typst.org` and fonts from `cdn.jsdelivr.net`, each once.
 
@@ -255,6 +287,7 @@ bun tests/browser/history.ts         # earlier versions, going back, the admin's
 bun tests/browser/together.ts        # several people at once: sharing, teams, cursors
 bun tests/browser/feedback.ts        # feedback, the admins' list, help and tour
 bun tests/browser/slides.ts          # presenting: both windows, notes, times
+bun tests/browser/git.ts             # repositories, against an `sshd` of its own
 bun bench/editor.ts firefox thesis   # how fast a page follows a letter (`together`: while somebody else writes, `hint`: with the parameters shown)
 ```
 

@@ -130,7 +130,11 @@ export class Git {
 				await pause(2000);
 			}
 		}
-		if (job.failed) throw new Didnt(job.failed.message, job.failed.fault);
+		if (job.failed) {
+			const site = (this.state?.repo ?? this.answer?.pending)?.site ?? 'The server';
+			const message = job.failed.message.replace(/^The server(?= doesn’t)/, site);
+			throw new Didnt(message, job.failed.fault);
+		}
 		return job.result as T;
 	}
 	#failed(e: unknown, what: GitDoing | null) {
