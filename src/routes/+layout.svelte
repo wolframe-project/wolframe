@@ -2,7 +2,9 @@
 	import './layout.css';
 	import { ModeWatcher } from 'mode-watcher';
 	import ChoiceDialog from '#lib/components/app/ChoiceDialog.svelte';
+	import Feedback from '#lib/components/Feedback.svelte';
 	import { Toaster } from '#lib/components/ui/sonner/index.ts';
+	import { lookForNews, news } from '#lib/feedback.svelte.ts';
 	import { onSignOut } from '#lib/signout.ts';
 	import { note } from '#lib/trail.ts';
 	import type { LayoutProps } from './$types';
@@ -12,6 +14,9 @@
 		const { user, logout } = data;
 		return onSignOut(user.name, () => logout && (location.href = logout));
 	});
+	$effect(() => {
+		news.fresh = data.fresh;
+	});
 </script>
 
 <svelte:head><title>Wolframe</title></svelte:head>
@@ -20,8 +25,11 @@
 	onunhandledrejection={(e) => note(String(e.reason))}
 />
 
+<svelte:document onvisibilitychange={() => data.user.admin && !document.hidden && lookForNews()} />
+
 <!-- its script for the first moment would be blocked by our policy; app.html says it instead -->
 <ModeWatcher disableHeadScriptInjection />
 <Toaster position="bottom-center" />
 <ChoiceDialog />
+<Feedback />
 {@render children()}

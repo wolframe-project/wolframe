@@ -38,6 +38,8 @@ export type Received = {
 	/** Null if it wasn't sent from a document they could open. */
 	doc: string | null;
 	title: string | null;
+	/** Which page it was sent from: "Editor" */
+	page: string;
 	picture: boolean;
 	copy: boolean;
 	/** An admin has opened it. */

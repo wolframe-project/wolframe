@@ -8,7 +8,9 @@
 	import { api, attempt, Failed } from '#lib/api.ts';
 	import AccountMenu from '#lib/components/AccountMenu.svelte';
 	import MoreMenu from '#lib/components/app/MoreMenu.svelte';
+	import FeedbackButton from '#lib/components/FeedbackButton.svelte';
 	import { Button } from '#lib/components/ui/button/index.ts';
+	import { hereIs, news } from '#lib/feedback.svelte.ts';
 	import type { Archived } from '#lib/server/admin.ts';
 	import { shortDay, when } from '#lib/when.ts';
 
@@ -25,6 +27,7 @@
 			}
 		});
 	});
+	$effect(() => hereIs({ place: () => ({ page: 'All documents of everyone' }) }));
 	const words = $derived(query.toLowerCase().split(/\s+/).filter(Boolean));
 	const found = $derived(
 		docs?.filter((d) => {
@@ -55,7 +58,8 @@
 		<span class="text-muted-foreground" aria-hidden="true">/</span>
 		<span class="truncate px-2 text-sm font-medium">All documents of everyone</span>
 		<span class="flex-1"></span>
-		<MoreMenu><AccountMenu /></MoreMenu>
+		<FeedbackButton />
+		<MoreMenu dot={news.fresh > 0}><AccountMenu /></MoreMenu>
 	</header>
 	{#if docs}
 		<main class="min-h-0 flex-1 overflow-auto px-6 py-8 text-[13px]">

@@ -160,7 +160,10 @@
 		}}
 	>
 		<Dialog.Title class="sr-only">Quick open</Dialog.Title>
+		<!-- (at once: the dialog itself does it a moment later, and what is typed until then would go
+		     into the document) -->
 		<input
+			{@attach (el) => el.focus()}
 			class="h-12.5 w-full border-b bg-transparent px-4.5 text-[15px] outline-none placeholder:text-muted-foreground"
 			placeholder="File, heading or command"
 			aria-label="File, heading or command"

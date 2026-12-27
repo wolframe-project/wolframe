@@ -227,6 +227,7 @@
 
 <nav
 	aria-label="Files"
+	data-tour="files"
 	class={['flex min-h-0 flex-col bg-panel', prefs.outline ? 'flex-initial' : 'flex-1']}
 	{...target('')}
 	ondragleave={(e) => !e.currentTarget.contains(e.relatedTarget as Node) && (over = null)}

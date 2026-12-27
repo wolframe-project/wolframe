@@ -99,11 +99,12 @@ export function take(user: string, bytes: Uint8Array): string {
 // ---- for the admins ----
 
 const COLUMNS = `f.id, f.user, coalesce(u.display, f.user) display, f.at, f.kind, f.text, f.doc,
-	f.title, f.picture IS NOT NULL picture, f.copy IS NOT NULL copy, f.seen IS NOT NULL seen, f.done,
+	f.title, coalesce(json_extract(f.context, '$.rows[0][1]'), '') page, f.picture IS NOT NULL picture, f.copy IS NOT NULL copy, f.seen IS NOT NULL seen, f.done,
 	(SELECT display FROM users WHERE name = f.done_by) doneBy`;
 const FROM = 'FROM feedback f LEFT JOIN users u ON u.name = f.user';
 const whole = <T extends Received>(r: T): T => ({
 	...r,
+	page: r.page.split(',')[0],
 	picture: !!r.picture,
 	copy: !!r.copy,
 	seen: !!r.seen

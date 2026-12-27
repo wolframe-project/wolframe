@@ -1,6 +1,6 @@
 # Wolframe
 
-Typst editor: SvelteKit (client-side only) + Bun + SQLite, Typst as WASM in a worker, Yjs for the text. Design and plans are in `docs/superpowers/`, the approved look in `docs/design-round-1.md` to `docs/design-round-8.md`.
+Typst editor: SvelteKit (client-side only) + Bun + SQLite, Typst as WASM in a worker, Yjs for the text. Design and plans are in `docs/superpowers/`, the approved look in `docs/design-round-1.md` to `docs/design-round-8.md` and `docs/design-feedback-help.md`.
 
 Run everything through `nix develop -c …`. Only bun, all dependencies are devDependencies (the build bundles them). Checks are listed in `README.md`.
 
@@ -10,7 +10,9 @@ Run everything through `nix develop -c …`. Only bun, all dependencies are devD
 - Every document route calls `need()` or `access()` (`server/access.ts`), nothing else decides who may do what. `documents.owner` is a user or `team:<id>`; an admin of the team counts as `owner`. After a change of roles call `recheck()` (`server/events.ts`), or open streams go on. `access(…, true)` also lets members use what is in the trash: only for imports. No access and no such document give the same 404. The routes for Commonplace (`server/token.ts`) check only their token, show only what the named user can open, and only read.
 - `updates` is append-only. Only two things take something from it: the purge of the trash after 30 days, and `forgetOld()` (`server/history.ts`) when `HISTORY_DAYS` is set, which merges old edits and first checks that the document stays the same.
 - Old text is only for who can write: history routes ask `need(…, 'write')`, and the event stream gives readers no edits older than a minute.
-- The admin routes (`server/admin.ts`, `ADMIN_GROUP`) are the one exception to `access()`: they only read, and for anybody else they are a 404.
+- The admin routes (`server/admin.ts`, `ADMIN_GROUP`) are the one exception to `access()`: they only read documents and change nothing but `feedback`, and for anybody else they are a 404.
+- Nothing is sent with feedback that its dialog doesn't show: what it shows and what is sent is the same object (`along` in `feedback.svelte.ts`). Text of the document only as the lines with errors, or as the copy with its tick. Admins only ever see it as text.
+- A new feature that can't be seen at once gets an entry in `src/lib/help.ts`, and its keys a line in the README: `tests/help.test.ts` compares them.
 - A release (`releases`) is never changed or deleted, and outlives its document. Only `src/lib/server/own.ts` decides who gets which package, with `reach.ts` for where it may be used: the importing document counts (`?doc=`), not who reads it. What it has used (`uses`) it keeps. Not there, not released and not yours give the same 404.
 - Changes of the database or of the shape of a document go into `MIGRATIONS.md`.
 - Tests, dev servers and builds get a scratch `DATA_DIR`.
@@ -36,6 +38,8 @@ Run everything through `nix develop -c …`. Only bun, all dependencies are devD
 - `src/lib/tabs.ts` + `Tabs.svelte`: the tabs. Setting `ws.open` is the one way to open a file, and tells them. `QuickOpen.svelte` and the ⋯ menu share the list of commands in `TopBar.svelte`.
 - `src/lib/server/history.ts`: versions, worked out from `updates` each time; only names and goings back are stored (`marks`). `src/lib/past.svelte.ts` is to `/d/[id]/history` what `workspace.svelte.ts` is to a document; `src/lib/history.ts` changes a document back.
 - `src/lib/here.ts` + `server/here.ts`: who has a document open, and where. Only in memory; names come from the server.
+- `src/lib/feedback.svelte.ts` + `Feedback.svelte`: the feedback dialog, once in `+layout.svelte`. A page says what it is with `hereIs()` (`about.ts` puts it together), `trail.ts` remembers the tab's last errors. `report.ts` is what both sides know, `server/feedback.ts` keeps it, `/admin/feedback` shows it.
+- `src/lib/help.ts` + `Help.svelte`: the help; `Tour.svelte` goes to the places marked with `data-tour`.
 - `src/lib/library.svelte.ts` + `DocList.svelte`: the documents page. `placeOf()` says whether a document is the user's, shared with them, or a team's.
 
 ## Good to know
@@ -61,5 +65,7 @@ Run everything through `nix develop -c …`. Only bun, all dependencies are devD
 - The history has one compiler for all versions: its document is made equal to the version (`become`), so only what differs is laid out.
 - A cursor is sent only after the text it stands in, or the others can't place it (`#moved` in `sync.ts`).
 - Only the copy of someone's own document brings back what the server has lost (`#orphaned`): `state` says `own`. A removed team admin's must not.
+- Blobs are kept by three tables: `doc_blobs`, `releases` and `feedback`. `cleanBlobs()` and `reclaimBlob()` (`server/db.ts`) must know every one, or a blob is deleted, or handed to whoever knows its hash.
+- The browser tests start with the tour already offered (`app-server.ts`).
 - The content security policy is in `vite.config.ts`; the browser tests fail when it blocks something.
 - `sed` inside `nix develop` may be GNU's, outside it is the Mac's.

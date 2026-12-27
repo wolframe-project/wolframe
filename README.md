@@ -12,6 +12,7 @@ A self-hosted editor for [Typst](https://typst.app): text on the left, the finis
 - Tabs, quick open, several cursors; pictures and tables straight from the clipboard
 - For long documents: an outline with word counts, find and replace in all files, sources by author, title or DOI, spell check for German and English, new names for labels, functions and files everywhere at once
 - Keeps working offline or after the login has ended, and sends the rest later
+- Help in the editor with every feature and its keys, and a short tour; a button on every page to tell the admins what is wrong or missing
 - PDF export
 
 For Firefox and Chrome. Safari was much slower in tests ([measurements](docs/round-0.md)).
@@ -20,7 +21,7 @@ For Firefox and Chrome. Safari was much slower in tests ([measurements](docs/rou
 
 ## In the editor
 
-Ctrl is Cmd on a Mac.
+Ctrl is Cmd on a Mac. The question mark at the top, or F1, shows all of this in the editor, too: it can be searched and stays open while you write. "Show me around" there is a tour of a minute.
 
 | Keys                          | What they do                                                                  |
 | ----------------------------- | ----------------------------------------------------------------------------- |
@@ -90,6 +91,15 @@ A team always has an admin, and can only be deleted when it has no documents lef
 - **How long:** for ever, or as many days as `HISTORY_DAYS` says. Then older versions without a name are removed every night, after the backup, and text that was deleted before that is gone for good; named versions and releases stay. Pictures stay as long as their document, and so do the names of those who wrote a version. (The backups of the last 14 nights still have everything.)
 - Title and main file are always today's, and packages that aren't released are shown as they are now. What was written offline appears at the time it arrived.
 
+## Feedback
+
+The button with the speech bubble at the top of every page sends a problem, an idea or anything else to the admins. It is only there if `ADMIN_GROUP` is set.
+
+- **What is sent along** can be seen in the dialog, word for word: the page, time, version, browser and window; in a document its title, the open file and line, its state, the errors with the lines they are about, and the last technical errors in this tab. Nothing else of the text.
+- **A copy of the document** goes along only if it is ticked, up to 50 MB. It is highly recommended: without it a problem often can't be found again. A picture can be pasted, dropped or chosen.
+- **Admins** find it under "Feedback" in the ⋯ menu, where a red dot says that there is something new. They can tick it off, delete it, download the copy (written to the server's log), or take everything as text for an issue. Nothing leaves the server, and nobody gets a mail.
+- **Picture and copy are deleted** 30 days after a message was ticked off; the backups of the 14 nights after that can still bring them back. The text stays until an admin deletes it. Ten messages an hour are taken from one person.
+
 ## The admin's archive
 
 For when somebody has left: whoever is in the group `ADMIN_GROUP` has "All documents of everyone" in the ⋯ menu of the documents page. They see the title, owner and last edit of every document and can download its files as they are now, but not open or change it. Every download is written to the server's log.
@@ -129,7 +139,7 @@ A server with little memory (under about 4 GB free) may not manage that. `build/
 | `COMMONPLACE_URL` | unset           | adds a link to Commonplace on the documents page                               |
 | `API_TOKEN`       | unset           | lets Commonplace list and search documents, see below; unset: it can't         |
 | `HISTORY_DAYS`    | unset           | versions without a name are removed after this many days; unset or `0`: never  |
-| `ADMIN_GROUP`     | unset           | this group can download all documents, see above; unset: nobody can            |
+| `ADMIN_GROUP`     | unset           | this group reads the feedback and can download all documents; unset: no button |
 | `DATA_DIR`        | `/data`         | database, files, packages, fonts, dictionaries, backups                        |
 | `PORT`            | `3000`          |                                                                                |
 | `TZ`              | the container's | backups are made after 3 o'clock                                               |
@@ -193,7 +203,7 @@ In Commonplace set `WOLFRAME_TOKEN` to the same value; its README names the othe
 
 ### Data and backups
 
-`data/` holds `wolframe.db`, `blobs/` (pictures, fonts, PDFs by content), `packages/` and `fonts/` (downloaded, can be deleted) and `backups/`: the database of the last 14 nights. These are on the same disk, so **back up the whole folder** to another machine. To restore, stop the container and put a file from `backups/` in the place of `wolframe.db` (owned by uid 1000), and delete `wolframe.db-wal` and `-shm`. Browsers that have newer text send it again when the document is opened, and pictures uploaded in the last 14 days come back with it. A document made after the backup is only in the browser it was written in: open its address there, and the editor offers to save it as a new one.
+`data/` holds `wolframe.db`, `blobs/` (pictures, fonts, PDFs and what came with feedback, by content), `packages/` and `fonts/` (downloaded, can be deleted) and `backups/`: the database of the last 14 nights. These are on the same disk, so **back up the whole folder** to another machine. To restore, stop the container and put a file from `backups/` in the place of `wolframe.db` (owned by uid 1000), and delete `wolframe.db-wal` and `-shm`. Browsers that have newer text send it again when the document is opened, and pictures uploaded in the last 14 days come back with it. A document made after the backup is only in the browser it was written in: open its address there, and the editor offers to save it as a new one.
 
 The server downloads packages from `packages.typst.org` and fonts from `cdn.jsdelivr.net`, each once.
 
@@ -218,6 +228,7 @@ bun tests/browser/tools.ts           # tidying, fixes, colours, the table window
 bun tests/browser/app.ts             # documents, files, top bar
 bun tests/browser/history.ts         # earlier versions, going back, the admin's archive
 bun tests/browser/together.ts        # several people at once: sharing, teams, cursors
+bun tests/browser/feedback.ts        # feedback, the admins' list, help and tour
 bun bench/editor.ts firefox thesis   # how fast a page follows a letter (`together`: while somebody else writes, `hint`: with the parameters shown)
 ```
 

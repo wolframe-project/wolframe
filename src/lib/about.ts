@@ -15,6 +15,11 @@ export type Place = {
 	rows?: Row[];
 	faults?: Fault[];
 };
+/** A page that can say it, and give a copy of its document. */
+export type Site = {
+	place: () => Place;
+	copy?: () => Promise<{ bytes: Uint8Array<ArrayBuffer>; says: string }>;
+};
 
 const FAULTS = 20;
 const LINE = 300;

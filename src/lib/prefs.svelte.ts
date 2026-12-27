@@ -15,6 +15,8 @@ const standard = {
 	follow: false,
 	/** Pages are dark too while the app is dark. */
 	darkPages: false,
+	/** The tour of the editor was offered: taken, or not wanted. */
+	toured: false,
 	sort: 'edited' as 'edited' | 'title'
 };
 

@@ -2,6 +2,13 @@
 
 Newest first. Each entry says what changed, whether existing data keeps working, and what to do when upgrading.
 
+## 2026-12-27: Feedback
+
+**No action needed.** The database is extended at the first start. The button is only there if `ADMIN_GROUP` is set. The proxy has to let 61 MB through (`client_max_body_size`; the README's 128m is enough).
+
+- New table `feedback`: what people sent, with what the browser said about itself (`context`, JSON). `picture` and `copy` are blobs; they become null 30 days after `done`.
+- **Going back to an older version** works, but its clean-up at night deletes the pictures and copies, because it doesn't know that they are used. Everything else stays.
+
 ## 2026-12-26: Round 7, long documents
 
 **No action needed.** The database stays as it is. An older version of Wolframe still opens every document; it only ignores the words.

@@ -95,6 +95,15 @@ export async function run(tests: Test[], only = process.env.ONLY) {
 	await Promise.all(
 		kinds.map(async (kind) => {
 			const browser = await kind.launch();
+			// nobody is new here: the offer of the tour would lie over what is tested
+			const fresh = browser.newContext.bind(browser);
+			browser.newContext = async (options) => {
+				const context = await fresh(options);
+				await context.addInitScript(() => {
+					localStorage['wolframe:prefs'] ??= '{"toured":true}';
+				});
+				return context;
+			};
 			const left = tests.filter(([name]) => !only || name.includes(only));
 			const one = async ([name, test]: Test) => {
 				const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });

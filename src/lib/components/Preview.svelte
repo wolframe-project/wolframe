@@ -110,7 +110,11 @@
 	}
 </script>
 
-<section class="relative flex h-full min-w-0 flex-col bg-(--ground)" aria-label="Preview">
+<section
+	class="relative flex h-full min-w-0 flex-col bg-(--ground)"
+	aria-label="Preview"
+	data-tour="pages"
+>
 	{#if live.length}
 		<div
 			class="mx-6 mt-3 flex shrink-0 gap-2.25 rounded-[9px] bg-popover px-3 py-2.25 text-[12.5px] leading-normal ring-1 ring-border"

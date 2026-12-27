@@ -1,6 +1,7 @@
 <script lang="ts">
 	import Archive from '@lucide/svelte/icons/archive';
 	import Check from '@lucide/svelte/icons/check';
+	import CircleQuestionMark from '@lucide/svelte/icons/circle-question-mark';
 	import Copy from '@lucide/svelte/icons/copy';
 	import Download from '@lucide/svelte/icons/download';
 	import Eye from '@lucide/svelte/icons/eye';
@@ -9,6 +10,7 @@
 	import ListTree from '@lucide/svelte/icons/list-tree';
 	import Lock from '@lucide/svelte/icons/lock';
 	import LogOut from '@lucide/svelte/icons/log-out';
+	import MessageSquareWarning from '@lucide/svelte/icons/message-square-warning';
 	import Package from '@lucide/svelte/icons/package';
 	import PanelLeft from '@lucide/svelte/icons/panel-left';
 	import PanelRight from '@lucide/svelte/icons/panel-right';
@@ -28,6 +30,7 @@
 	import { api, attempt, download, fileName, signIn } from '#lib/api.ts';
 	import { format } from '#lib/editor/format.ts';
 	import { inTable } from '#lib/editor/intable.ts';
+	import { feedback, news } from '#lib/feedback.svelte.ts';
 	import { leave } from '#lib/people.ts';
 	import { prefs, remember } from '#lib/prefs.svelte.ts';
 	import type { Workspace } from '#lib/workspace.svelte.ts';
@@ -35,6 +38,7 @@
 	import Avatar from './app/Avatar.svelte';
 	import MoreMenu from './app/MoreMenu.svelte';
 	import RenameField from './app/RenameField.svelte';
+	import FeedbackButton from './FeedbackButton.svelte';
 	import QuickOpen, { type Command } from './QuickOpen.svelte';
 	import Release from './Release.svelte';
 	import Settings from './Settings.svelte';
@@ -48,6 +52,8 @@
 		list,
 		toggleList,
 		findAll,
+		help,
+		toggleHelp,
 		keep
 	}: {
 		ws: Workspace;
@@ -56,6 +62,9 @@
 		list: boolean;
 		toggleList: () => void;
 		findAll: () => void;
+		/** The help is shown. */
+		help: boolean;
+		toggleHelp: () => void;
 		/** Asks what to do with changes that can't be sent any more. */
 		keep: () => void;
 	} = $props();
@@ -193,7 +202,11 @@
 						)
 					]),
 			...inMenu.slice(zipAt),
-			...(known ? [command('Release…', Package, release)] : [])
+			...(known ? [command('Release…', Package, release)] : []),
+			command(help ? 'Close the help' : 'Help', CircleQuestionMark, toggleHelp),
+			...(page.data.feedback
+				? [command('Send feedback…', MessageSquareWarning, feedback.show)]
+				: [])
 		];
 	});
 </script>
@@ -272,7 +285,12 @@
 		<Button class="text-[13px]" onclick={keep}>Keep my changes…</Button>
 	{/if}
 	{#if canShare}
-		<Button variant="outline" class="text-[13px]" onclick={() => (sharing = true)}>
+		<Button
+			data-tour="share"
+			variant="outline"
+			class="text-[13px]"
+			onclick={() => (sharing = true)}
+		>
 			<UserPlus />Share…
 		</Button>
 	{/if}
@@ -290,7 +308,18 @@
 	<Button variant="outline" class="text-[13px]" disabled={making} onclick={pdf}>
 		<Download />PDF
 	</Button>
-	<MoreMenu>
+	<button
+		data-tour="help"
+		title="Help (F1)"
+		aria-label="Help"
+		aria-expanded={help}
+		class="grid size-8.5 shrink-0 place-items-center rounded-lg text-muted-foreground outline-hidden hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted aria-expanded:text-foreground"
+		onclick={toggleHelp}
+	>
+		<CircleQuestionMark class="size-4" />
+	</button>
+	<FeedbackButton />
+	<MoreMenu dot={news.fresh > 0} tour="more">
 		{#each inMenu as { label, Icon, run } (label)}
 			<Menu.Item onSelect={run}><Icon />{label}</Menu.Item>
 		{/each}

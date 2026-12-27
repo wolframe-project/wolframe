@@ -1,3 +1,4 @@
+import { feedbackOn, fresh } from '#lib/server/feedback.ts';
 import { namespaceOf } from '#lib/server/namespace.ts';
 import type { LayoutServerLoad } from './$types';
 
@@ -10,6 +11,10 @@ export const load: LayoutServerLoad = ({ locals }) => {
 		/** Of their packages: `@markus/…` */
 		namespace: namespaceOf(locals.user.name),
 		logout: auth && `${auth}/logout`,
-		commonplace: base(process.env.COMMONPLACE_URL)
+		commonplace: base(process.env.COMMONPLACE_URL),
+		/** Somebody can read it. */
+		feedback: feedbackOn(),
+		/** For admins: how many reports nobody has opened yet. */
+		fresh: locals.user.admin ? fresh() : 0
 	};
 };

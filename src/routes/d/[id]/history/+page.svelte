@@ -11,10 +11,12 @@
 	import { attempt, count, Failed } from '#lib/api.ts';
 	import Grip from '#lib/components/app/Grip.svelte';
 	import BringBack from '#lib/components/BringBack.svelte';
+	import FeedbackButton from '#lib/components/FeedbackButton.svelte';
 	import Changes from '#lib/components/Changes.svelte';
 	import Preview from '#lib/components/Preview.svelte';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import Versions from '#lib/components/Versions.svelte';
+	import { hereIs } from '#lib/feedback.svelte.ts';
 	import { doLater, whatChanges } from '#lib/history.ts';
 	import { Past, type Shown } from '#lib/past.svelte.ts';
 	import { prefs, remember } from '#lib/prefs.svelte.ts';
@@ -57,6 +59,20 @@
 	const none = $derived(
 		past?.versions?.length === 0 ||
 			(past?.versions?.length === 1 && !version?.name && !version?.released.length)
+	);
+
+	$effect(() =>
+		hereIs({
+			place: () => ({
+				page: 'History',
+				doc: id,
+				rows: [
+					['Document', `“${title}”`],
+					['Version', version ? `${moment(version.at)}, number ${version.seq}` : 'none'],
+					...(past?.file ? [['Open', past.file.path] as [string, string]] : [])
+				]
+			})
+		})
 	);
 
 	// ---- bringing back ----
@@ -158,6 +174,7 @@
 				<Button class="text-[13px]" href="/d/{id}">
 					{narrow ? 'Close' : 'Back to the document'}
 				</Button>
+				<FeedbackButton />
 			</header>
 			{#if none}
 				<div class="pt-52 text-center">

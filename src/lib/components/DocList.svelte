@@ -23,6 +23,7 @@
 	import { page } from '$app/state';
 	import { api, attempt, count, Failed, LIBRARY, toTrash } from '#lib/api.ts';
 	import { choose, say } from '#lib/choice.svelte.ts';
+	import { news } from '#lib/feedback.svelte.ts';
 	import { Library, MINE, placeOf, SHARED, type Place, type Spot } from '#lib/library.svelte.ts';
 	import { leave } from '#lib/people.ts';
 	import { prefs, remember } from '#lib/prefs.svelte.ts';
@@ -36,6 +37,7 @@
 	import RenameField from './app/RenameField.svelte';
 	import Thumb from './app/Thumb.svelte';
 	import CopyOf from './CopyOf.svelte';
+	import FeedbackButton from './FeedbackButton.svelte';
 	import FromTemplate from './FromTemplate.svelte';
 	import MoveTo, { type Moved } from './MoveTo.svelte';
 	import NewPackage from './NewPackage.svelte';
@@ -390,7 +392,8 @@
 			<Menu.Item onSelect={() => (teaming = true)}><Users />New team…</Menu.Item>
 		</Menu.Content>
 	</Menu.Root>
-	<MoreMenu><AccountMenu /></MoreMenu>
+	<FeedbackButton />
+	<MoreMenu dot={news.fresh > 0}><AccountMenu /></MoreMenu>
 </header>
 <input
 	bind:this={zipInput}

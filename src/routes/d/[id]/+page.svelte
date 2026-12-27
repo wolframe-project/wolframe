@@ -4,13 +4,15 @@
 	import { toast } from 'svelte-sonner';
 	import { goto, replaceState } from '$app/navigation';
 	import { page } from '$app/state';
-	import { api, attempt, download, fileName } from '#lib/api.ts';
+	import { editorPlace } from '#lib/about.ts';
+	import { api, attempt, count, download, fileName } from '#lib/api.ts';
 	import { choose } from '#lib/choice.svelte.ts';
 	import { bringBack, takeLater, type Later } from '#lib/history.ts';
 	import Grip from '#lib/components/app/Grip.svelte';
 	import Editor from '#lib/components/Editor.svelte';
 	import FileList from '#lib/components/FileList.svelte';
 	import FindAll from '#lib/components/FindAll.svelte';
+	import Help from '#lib/components/Help.svelte';
 	import FileView from '#lib/components/FileView.svelte';
 	import Outline from '#lib/components/Outline.svelte';
 	import Preview from '#lib/components/Preview.svelte';
@@ -19,6 +21,9 @@
 	import TableEditor from '#lib/components/TableEditor.svelte';
 	import Tabs from '#lib/components/Tabs.svelte';
 	import TopBar from '#lib/components/TopBar.svelte';
+	import Tour from '#lib/components/Tour.svelte';
+	import { Button } from '#lib/components/ui/button/index.ts';
+	import { hereIs } from '#lib/feedback.svelte.ts';
 	import { mac } from '#lib/keys.ts';
 	import { prefs, remember } from '#lib/prefs.svelte.ts';
 	import { Workspace } from '#lib/workspace.svelte.ts';
@@ -138,6 +143,34 @@
 		});
 	}
 
+	// ---- help, and what is sent along with feedback ----
+
+	let help = $state(false);
+	let touring = $state(false);
+	function toggleHelp() {
+		help = !help;
+		if (!help) ws?.view?.focus();
+	}
+	function tour(yes = true) {
+		remember({ toured: true });
+		help = false;
+		touring = yes;
+	}
+	$effect(() => {
+		const w = ws;
+		if (!w) return;
+		return hereIs({
+			place: () => editorPlace(w),
+			copy: async () => {
+				const { bytes, missing } = await w.zip(true);
+				const mb = (bytes.length / 2 ** 20).toFixed(1);
+				const size = mb === '0.0' ? `${Math.ceil(bytes.length / 1024)} KB` : `${mb} MB`;
+				const says = `All ${count(w.files.length, 'file')} of the document, ${size}`;
+				return { bytes, says: missing.length ? `${says}, without ${missing.join(', ')}` : says };
+			}
+		});
+	});
+
 	// ---- the panes ----
 
 	let width = $state(window.innerWidth);
@@ -176,8 +209,12 @@
 	}
 	function key(e: KeyboardEvent) {
 		const only = mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
-		if (!ws || !only || e.altKey || document.querySelector('[role=dialog], [role=alertdialog]'))
-			return;
+		const free = !document.querySelector('[role=dialog], [role=alertdialog]');
+		if (ws && free && e.key === 'F1' && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
+			e.preventDefault(); // the browser would open its own help
+			return toggleHelp();
+		}
+		if (!ws || !only || e.altKey || !free) return;
 		const letter = e.key.toLowerCase();
 		const field = /^(INPUT|TEXTAREA)$/.test((e.target as HTMLElement).tagName);
 		if (letter === 'f' && e.shiftKey) findAll();
@@ -206,7 +243,16 @@
 {#if ws}
 	{#key ws}
 		<div data-workspace {@attach expose(ws)} class="flex h-dvh min-h-0 flex-col">
-			<TopBar {ws} {narrow} list={files || drawer} toggleList={toggle} {findAll} {keep} />
+			<TopBar
+				{ws}
+				{narrow}
+				list={files || drawer}
+				toggleList={toggle}
+				{findAll}
+				{help}
+				{toggleHelp}
+				{keep}
+			/>
 			<div class="relative flex min-h-0 flex-1">
 				{#if files}
 					<div class="shrink-0" style="width: {left}px">{@render side()}</div>
@@ -228,7 +274,7 @@
 						{@render side()}
 					</div>
 				{/if}
-				<main class="flex min-w-0 flex-1 flex-col">
+				<main class="flex min-w-0 flex-1 flex-col" data-tour={files ? 'source' : 'source files'}>
 					<Tabs {ws} list={files || drawer} {toggle} />
 					<div class="relative min-h-0 flex-1">
 						<Editor {ws} />
@@ -250,8 +296,37 @@
 						<Preview {ws} dark={prefs.darkPages && mode.current === 'dark'} />
 					</div>
 				{/if}
+				{#if help}
+					<Help readOnly={ws.readOnly} {narrow} close={toggleHelp} tour={() => tour()} />
+				{:else if !prefs.toured && ws.compiler && ws.sync.ready}
+					<div
+						role="note"
+						class="absolute -top-1.5 right-13 z-16 w-71.5 rounded-xl bg-popover px-3.5 pt-3.25 pb-2.75 text-[13px] leading-normal shadow-[0_10px_30px_rgb(0_0_0/0.16)] ring-1 ring-border"
+					>
+						<b class="font-semibold">New here?</b>
+						<p class="mt-0.5 mb-2.5 text-muted-foreground">
+							A short tour shows what can't be seen at once. You find it at the question mark later,
+							too.
+						</p>
+						<div class="flex justify-end gap-1.5">
+							<Button variant="ghost" class="h-7.5 text-[13px]" onclick={() => tour(false)}>
+								No thanks
+							</Button>
+							<Button class="h-7.5 text-[13px]" onclick={() => tour()}>Show me around</Button>
+						</div>
+					</div>
+				{/if}
 			</div>
 		</div>
 		<Sources {ws} />
+		{#if touring}
+			<Tour
+				readOnly={ws.readOnly}
+				close={() => {
+					touring = false;
+					ws?.view?.focus();
+				}}
+			/>
+		{/if}
 	{/key}
 {/if}

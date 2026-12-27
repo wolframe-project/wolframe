@@ -80,6 +80,7 @@
 
 <section
 	aria-label="Outline"
+	data-tour="outline"
 	class={['flex flex-col border-t', prefs.outline ? 'min-h-40 flex-1' : 'shrink-0']}
 >
 	<div class={['flex h-9 shrink-0 items-center pr-3 pl-2.5 text-xs', prefs.outline && 'border-b']}>
