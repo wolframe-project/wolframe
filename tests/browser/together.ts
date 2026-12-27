@@ -98,15 +98,13 @@ await run([
 			const caret = page.locator('.cm-ySelectionCaret');
 			await caret.waitFor();
 			equal((await caret.textContent())!.replaceAll('\u2060', ''), 'ana');
-			// hers stands at the end of the text
-			ok(
-				await page.evaluate(() => {
-					const at = document.querySelector('.cm-ySelectionCaret')!.getBoundingClientRect();
-					const r = document.createRange();
-					r.selectNodeContents(document.querySelector('.cm-line')!.firstChild!);
-					return Math.abs(r.getBoundingClientRect().right - at.right) < 4;
-				})
-			);
+			// hers stands at the end of the text (it arrives just after the text)
+			await page.waitForFunction(() => {
+				const at = document.querySelector('.cm-ySelectionCaret')?.getBoundingClientRect();
+				const r = document.createRange();
+				r.selectNodeContents(document.querySelector('.cm-line')!.firstChild!);
+				return at && Math.abs(r.getBoundingClientRect().right - at.right) < 4;
+			});
 			await file(page, 'main.typ').getByLabel('Here: ana').waitFor();
 			await shot(page, 'live');
 

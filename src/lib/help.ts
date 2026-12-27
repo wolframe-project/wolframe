@@ -30,7 +30,7 @@ export const HELP: Entry[] = [
 	{
 		group: 'Getting around',
 		title: 'Quick open',
-		text: 'Files, headings and everything the menus can do, found by a few letters.',
+		text: 'Files, headings and nearly everything the menus can do, found by a few letters.',
 		keys: ['Mod+P'],
 		also: 'commands search switch jump'
 	},
