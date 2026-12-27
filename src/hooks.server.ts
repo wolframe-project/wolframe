@@ -3,6 +3,7 @@ import { userOf } from '#lib/server/access.ts';
 import { backup, cleanBlobs, db, now } from '#lib/server/db.ts';
 import { catchUpManifests, catchUpSearch, flushSearch, purge } from '#lib/server/docs.ts';
 import { closeStreams } from '#lib/server/events.ts';
+import { expire } from '#lib/server/feedback.ts';
 import { daysKept, forgetOld } from '#lib/server/history.ts';
 import { catchUpUses } from '#lib/server/own.ts';
 import { tokenRoute } from '#lib/server/token.ts';
@@ -31,6 +32,7 @@ export const init: ServerInit = async () => {
 			backup();
 			purge();
 			if (days) forgetOld(days); // (after the backup)
+			expire();
 			cleanBlobs();
 			last = day;
 		} catch (e) {

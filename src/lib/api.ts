@@ -1,5 +1,6 @@
 // Requests to our own server.
 import { toast } from 'svelte-sonner';
+import { noteRequest } from './trail.ts';
 
 export class Failed extends Error {
 	constructor(
@@ -25,10 +26,12 @@ export async function api<T = unknown>(method: string, url: string, body?: unkno
 					body: raw ? (body as BodyInit) : JSON.stringify(body ?? {})
 				})
 	}).catch(() => {
+		noteRequest(method, url, 0);
 		throw new Failed('The server cannot be reached', 0);
 	});
 	if (r.type === 'opaqueredirect' || r.status === 401) throw new Failed('You are signed out', 401);
 	if (!r.ok) {
+		noteRequest(method, url, r.status);
 		const message = await r.json().then(
 			(j) => j.message,
 			() => null

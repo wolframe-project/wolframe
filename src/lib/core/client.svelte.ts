@@ -4,6 +4,7 @@
 import { untrack } from 'svelte';
 import * as Y from 'yjs';
 import { files, words, type FileEntry } from '../project.ts';
+import { note } from '../trail.ts';
 import { shortDay } from '../when.ts';
 import type {
 	Change,
@@ -152,6 +153,7 @@ export class Compiler {
 	}
 	#crash(reason: string) {
 		console.error('The compiler crashed:', reason);
+		note(`The compiler crashed: ${reason}`);
 		const now = Date.now();
 		this.#crashes = [...this.#crashes.filter((t) => t > now - MINUTE), now];
 		if (this.#crashes.length <= CRASHES) return this.#start();

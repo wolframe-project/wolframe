@@ -1,9 +1,25 @@
+import { execFileSync } from 'node:child_process';
 import tailwindcss from '@tailwindcss/vite';
 import adapter from '@sveltejs/adapter-bun';
 import { sveltekit } from '@sveltejs/kit/vite';
 import { defineConfig } from 'vite';
 
+/** "cf773bd, 2026-12-26": what is said with feedback. In an image made without Git only the day. */
+function build() {
+	let commit = '';
+	try {
+		const args = ['describe', '--always', '--dirty', '--exclude', '*'];
+		commit = execFileSync('git', args, { stdio: ['ignore', 'pipe', 'ignore'] })
+			.toString()
+			.trim();
+	} catch {
+		// said by the day alone
+	}
+	return [commit, new Date().toISOString().slice(0, 10)].filter(Boolean).join(', ');
+}
+
 export default defineConfig({
+	define: { __BUILD__: JSON.stringify(build()) },
 	plugins: [
 		tailwindcss(),
 		sveltekit({

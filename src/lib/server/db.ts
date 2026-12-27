@@ -115,6 +115,13 @@ db.run('CREATE INDEX IF NOT EXISTS manifests_name ON manifests (name)');
 db.run(
 	'CREATE TABLE IF NOT EXISTS users (name TEXT PRIMARY KEY, display TEXT NOT NULL, seen TEXT NOT NULL)'
 );
+// what people send with the feedback button, for the admins (`feedback.ts`). `picture` and `copy` are
+// blobs: null when nothing was sent, or when they are gone some time after `done`
+db.run(`CREATE TABLE IF NOT EXISTS feedback (
+	id TEXT PRIMARY KEY, user TEXT NOT NULL, at TEXT NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL,
+	doc TEXT, title TEXT, context TEXT NOT NULL, picture TEXT, copy TEXT,
+	seen TEXT, done TEXT, done_by TEXT
+)`);
 // one row per file, and one with an empty path for the title
 db.run(`CREATE VIRTUAL TABLE IF NOT EXISTS fts USING fts5 (
 	doc UNINDEXED, path UNINDEXED, text, tokenize = 'unicode61 remove_diacritics 2'
@@ -153,7 +160,10 @@ export function reclaimBlob(doc: string, hash: string) {
 	if (
 		!existsSync(blobPath(hash)) ||
 		db
-			.query('SELECT 1 FROM doc_blobs WHERE hash = $h UNION SELECT 1 FROM releases WHERE blob = $h')
+			.query(
+				`SELECT 1 FROM doc_blobs WHERE hash = $h UNION SELECT 1 FROM releases WHERE blob = $h
+				 UNION SELECT 1 FROM feedback WHERE $h IN (picture, copy)`
+			)
 			.get({ $h: hash })
 	)
 		return;
@@ -187,10 +197,16 @@ export function cleanBlobs() {
 	if (!existsSync(BLOBS)) return;
 	const used = new Set<string>();
 	const collect = (d: Database) => {
+		// (backups from before there was feedback don't have that table)
+		const feedback = d.query("SELECT 1 FROM sqlite_master WHERE name = 'feedback'").get()
+			? 'UNION SELECT picture FROM feedback UNION SELECT copy FROM feedback'
+			: '';
 		for (const { hash } of d
-			.query<{ hash: string }, []>('SELECT hash FROM doc_blobs UNION SELECT blob FROM releases')
+			.query<{ hash: string | null }, []>(
+				`SELECT hash FROM doc_blobs UNION SELECT blob FROM releases ${feedback}`
+			)
 			.all())
-			used.add(hash);
+			if (hash) used.add(hash);
 	};
 	collect(db);
 	for (const f of backups()) {

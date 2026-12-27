@@ -67,5 +67,6 @@ export function unzip(bytes: Uint8Array): Packed[] {
 	return out;
 }
 
-export const zip = (files: Packed[]): Uint8Array =>
-	zipSync(Object.fromEntries(files.map((f) => [f.path, f.bytes])));
+/** `level` 0 only puts them together, for what is packed already. */
+export const zip = (files: Packed[], level: 0 | 6 = 6): Uint8Array =>
+	zipSync(Object.fromEntries(files.map((f) => [f.path, f.bytes])), { level });

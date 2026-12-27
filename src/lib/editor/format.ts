@@ -1,11 +1,10 @@
 // Tidies the source: a file, or what is selected.
 import { toast } from 'svelte-sonner';
 import { edits } from '../edits.ts';
+import { keyText } from '../keys.ts';
 import type { Workspace } from '../workspace.svelte.ts';
 
-export const FORMAT_KEYS = /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? '')
-	? '⇧⌥F'
-	: 'Shift+Alt+F';
+export const FORMAT_KEYS = keyText('Shift+Alt+F');
 const say = (text: string, action?: { label: string; onClick: () => void }) =>
 	toast(text, { id: 'format', action });
 
