@@ -93,6 +93,9 @@ impl WasmCore {
     pub fn outline(&self) -> JsValue {
         js(&self.0.outline())
     }
+    pub fn slides(&self) -> JsValue {
+        js(&self.0.slides())
+    }
     pub fn words(&self, path: &str, ranges: JsValue) -> usize {
         self.0.words(path, &serde_wasm_bindgen::from_value::<Vec<_>>(ranges).unwrap_or_default())
     }

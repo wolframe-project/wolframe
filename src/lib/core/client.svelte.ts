@@ -25,6 +25,7 @@ import type {
 	Place,
 	Renamed,
 	Signature,
+	Slides,
 	TableOp,
 	Target
 } from './types.ts';
@@ -57,6 +58,8 @@ export class Compiler {
 	problems = $state.raw<Diagnostic[]>([]);
 	/** Packages in them that aren't released, as they are now: "@markus/sheet:1.0.0". */
 	unreleased = $state.raw<string[]>([]);
+	/** These pages are slides. */
+	presentable = $state(false);
 	/** The pages don't show the last edits yet. */
 	busy = $state(true);
 	/** Changes when words may have become right or wrong without being touched. */
@@ -335,11 +338,11 @@ export class Compiler {
 			if (!this.#worker || this.#closed) return;
 			this.#compiled = true;
 			if (r.error === undefined) {
-				const { ok, pages, diagnostics, live, trash, dictionaries } = r.value as Compiled;
+				const { ok, pages, diagnostics, live, trash, dictionaries, slides } = r.value as Compiled;
 				this.#live = live;
 				this.unreleased = Object.keys(live).filter((spec) => live[spec] !== null);
 				this.#lookLater();
-				if (ok) this.pages = pages;
+				if (ok) [this.pages, this.presentable] = [pages, slides];
 				if (String(dictionaries) !== String(this.#needed)) {
 					this.#needed = dictionaries;
 					this.spelled++;
@@ -498,6 +501,8 @@ export class Compiler {
 	signature = (path: string, pos: number) => this.#ask<Signature>('signature', path, pos);
 	mode = (path: string, pos: number) => this.#ask<Mode>('mode', path, pos);
 	outline = () => this.#ask<Outline>('outline');
+	/** Which pages are one slide, and its notes. Null before anything has compiled. */
+	slides = () => this.#ask<Slides>('slides');
 	/** How many are selected. */
 	words = (path: string, ranges: [from: number, to: number][]) =>
 		this.#ask<number>('words', path, ranges);

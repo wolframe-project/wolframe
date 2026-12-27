@@ -35,7 +35,7 @@ fn plain(blocks: &[Block]) -> String {
             .collect()
     }
     let one = |b: &Block| match b {
-        Block::Text { inline } | Block::Heading { inline } | Block::Item { inline } => of(inline),
+        Block::Text { inline } | Block::Heading { inline } | Block::Item { inline, .. } => of(inline),
         Block::Code { text } => text.clone(),
     };
     blocks.iter().map(one).collect::<Vec<_>>().join("\n")

@@ -11,6 +11,7 @@ mod ide;
 mod names;
 mod packages;
 mod prose;
+mod slides;
 mod spell;
 mod table;
 mod tidy;
@@ -38,6 +39,7 @@ pub use ide::{
     Completion, Highlight, Hover, Jump, Place, Signature, Target,
 };
 pub use prose::{HeadingAt, Outline};
+pub use slides::{Slide, Slides, Step};
 pub use names::{Change, Named, Renamed};
 use packages::Packages;
 pub use packages::Fetch;
@@ -106,6 +108,8 @@ pub struct Compiled {
     pub packages: Vec<String>,
     /// What checking the spelling needs (see `add_dictionary`).
     pub dictionaries: Vec<&'static str>,
+    /// It looks like something to present (see `slides`).
+    pub slides: bool,
 }
 
 /// A path of the document as Typst's file id.
@@ -241,7 +245,8 @@ impl Core {
             comemo::evict(self.cache_age);
         }
         let packages = self.used.iter().cloned().collect();
-        Compiled { ok, pages: self.pages.clone(), diagnostics, packages, dictionaries: self.dictionaries() }
+        let (dictionaries, slides) = (self.dictionaries(), self.has_slides());
+        Compiled { ok, pages: self.pages.clone(), diagnostics, packages, dictionaries, slides }
     }
 
     fn pages(&self) -> Vec<PageInfo> {

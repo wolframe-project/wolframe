@@ -85,6 +85,7 @@ const ops = {
 	signature: (path: string, pos: number) => core.signature(path, pos),
 	mode: (path: string, pos: number) => core.mode(path, pos),
 	outline: () => core.outline(),
+	slides: () => core.slides(),
 	words: (path: string, ranges: [from: number, to: number][]) => core.words(path, ranges),
 	named: (path: string, pos: number) => core.named(path, pos),
 	rename: (path: string, pos: number, to: string) => core.rename(path, pos, to),

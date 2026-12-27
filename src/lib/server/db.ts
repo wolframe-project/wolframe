@@ -122,6 +122,12 @@ db.run(`CREATE TABLE IF NOT EXISTS feedback (
 	doc TEXT, title TEXT, context TEXT NOT NULL, picture TEXT, copy TEXT,
 	seen TEXT, done TEXT, done_by TEXT
 )`);
+// how long somebody's talk took, slide by slide: only for them (`runs.ts`)
+db.run(`CREATE TABLE IF NOT EXISTS runs (
+	id TEXT PRIMARY KEY, doc TEXT NOT NULL, user TEXT NOT NULL, at TEXT NOT NULL,
+	seconds INTEGER NOT NULL, data TEXT NOT NULL
+)`);
+db.run('CREATE INDEX IF NOT EXISTS runs_doc ON runs (doc, user, at)');
 // one row per file, and one with an empty path for the title
 db.run(`CREATE VIRTUAL TABLE IF NOT EXISTS fts USING fts5 (
 	doc UNINDEXED, path UNINDEXED, text, tokenize = 'unicode61 remove_diacritics 2'

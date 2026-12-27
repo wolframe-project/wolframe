@@ -17,8 +17,13 @@ use crate::{Core, Target, files, path_of};
 pub enum Block {
     Text { inline: Vec<Inline> },
     Heading { inline: Vec<Inline> },
-    Item { inline: Vec<Inline> },
+    /// `level`: inside how many others.
+    Item { inline: Vec<Inline>, #[serde(skip_serializing_if = "is_zero")] level: usize },
     Code { text: String },
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -573,7 +578,7 @@ pub(crate) fn blocks(text: &str, refs: &dyn Fn(&str) -> Option<Link>) -> Vec<Blo
             }
             SyntaxKind::ListItem | SyntaxKind::EnumItem | SyntaxKind::TermItem => {
                 end(&mut line, &mut out);
-                out.push(Block::Item { inline: body_of(node, refs) });
+                item(node, refs, 0, &mut out);
             }
             SyntaxKind::Raw if node.cast::<ast::Raw>().is_some_and(|r| r.block()) => {
                 end(&mut line, &mut out);
@@ -602,6 +607,26 @@ fn code(node: &SyntaxNode) -> String {
         .join("\n")
 }
 
+/// A point of a list, and those inside of it.
+fn item(node: &SyntaxNode, refs: &dyn Fn(&str) -> Option<Link>, level: usize, out: &mut Vec<Block>) {
+    let inner = |k| matches!(k, SyntaxKind::ListItem | SyntaxKind::EnumItem | SyntaxKind::TermItem);
+    let mut line = vec![];
+    let mut below = vec![];
+    for c in node.children() {
+        match c.kind() {
+            SyntaxKind::Markup => c.children().for_each(|c| match c.kind() {
+                k if inner(k) => below.push(c),
+                _ => inline(c, refs, &mut line),
+            }),
+            SyntaxKind::ListMarker | SyntaxKind::EnumMarker | SyntaxKind::TermMarker => {}
+            _ => inline(c, refs, &mut line),
+        }
+    }
+    trim(&mut line);
+    out.push(Block::Item { inline: line, level });
+    below.into_iter().for_each(|c| item(c, refs, level + 1, out));
+}
+
 fn body_of(node: &SyntaxNode, refs: &dyn Fn(&str) -> Option<Link>) -> Vec<Inline> {
     let mut out = vec![];
     for c in node.children() {
@@ -622,7 +647,7 @@ fn push(out: &mut Vec<Inline>, s: &str) {
         _ => out.push(Inline::Text { text: s.into() }),
     }
 }
-fn trim(line: &mut Vec<Inline>) {
+pub(crate) fn trim(line: &mut Vec<Inline>) {
     if let Some(Inline::Text { text }) = line.first_mut() {
         *text = text.trim_start().into();
     }

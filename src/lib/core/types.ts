@@ -23,6 +23,8 @@ export type Compiled = {
 	packages: string[];
 	/** What checking the spelling needs: "de". */
 	dictionaries: string[];
+	/** It looks like something to present: wide pages, or marks for speakers. */
+	slides: boolean;
 	/** Those of our own that can change (added by the worker): by "@markus/sheet:1.0.0" what the
 	 *  server called this state of them, null = not there. Released ones aren't in it. */
 	live: Record<string, string | null>;
@@ -43,7 +45,10 @@ export type Hover = { code: boolean; text: string; doc: Doc | null };
 
 /** Written by anybody: only ever shown as text. */
 export type Block =
-	{ kind: 'text' | 'heading' | 'item'; inline: Inline[] } | { kind: 'code'; text: string };
+	| { kind: 'text' | 'heading'; inline: Inline[] }
+	/** `level`: inside how many others. */
+	| { kind: 'item'; inline: Inline[]; level?: number }
+	| { kind: 'code'; text: string };
 export type Inline =
 	| { kind: 'text'; text: string }
 	| { kind: 'code'; text: string }
@@ -86,6 +91,13 @@ export type HeadingAt = {
 };
 /** First the printed headings in their order, then the others. */
 export type Outline = { headings: HeadingAt[]; words: number };
+/** One page. */
+export type Step = { page: number; notes: Block[] };
+/** `hidden`: to be passed over. The title may be empty. */
+export type Slide = { title: string; hidden: boolean; steps: Step[] };
+/** `minutes`: how long the talk should take, if the document says so. `marked`: a package says which
+ *  pages are one slide; otherwise each is one. */
+export type Slides = { slides: Slide[]; minutes: number | null; marked: boolean };
 /** What can be renamed: a label (also the key of a source) or a name in the code. */
 export type Named = {
 	name: string;
