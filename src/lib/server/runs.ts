@@ -16,7 +16,7 @@ export function runs(doc: string, user: string): Run[] {
 }
 
 /** False if it isn't one. The same one may come twice: the browser sends it again when it got no
- *  answer. */
+ *  answer, and more of it when the talk went on after a reload. */
 export function addRun(doc: string, user: string, sent: unknown): boolean {
 	const run = readRun(sent);
 	if (!run) return false;
@@ -24,7 +24,9 @@ export function addRun(doc: string, user: string, sent: unknown): boolean {
 	const seconds = slides.reduce((sum, s) => sum + s.seconds, 0);
 	db.transaction(() => {
 		db.run(
-			'INSERT OR IGNORE INTO runs (id, doc, user, at, seconds, data) VALUES (?, ?, ?, ?, ?, ?)',
+			`INSERT INTO runs (id, doc, user, at, seconds, data) VALUES (?, ?, ?, ?, ?, ?)
+				ON CONFLICT (id) DO UPDATE SET seconds = excluded.seconds, data = excluded.data
+				WHERE doc = excluded.doc AND user = excluded.user AND excluded.seconds > seconds`,
 			[id, doc, user, at, seconds, JSON.stringify({ planned, slides })]
 		);
 		db.run(

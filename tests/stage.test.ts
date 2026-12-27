@@ -147,6 +147,9 @@ describe('images of the slides', () => {
 			'<g><image xlink:href="picture:0"/><image xlink:href="picture:1"/><image xlink:href="picture:0"/></g>'
 		);
 		expect(take(b + svg)).toBe('<image xlink:href="picture:1"/><image href="picture:2"/>');
+		// a link isn't an image, whatever it leads to
+		const link = '<a xlink:href="data:image/png;base64,A"><path/></a>';
+		expect(take(link)).toBe(link);
 		expect(images.map((i) => i.type)).toEqual(['image/png', 'image/png', 'image/svg+xml']);
 		expect(await images[0].text()).toBe('ABC');
 		expect(await images[2].text()).toBe('<svg/>');

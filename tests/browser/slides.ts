@@ -201,6 +201,34 @@ await run([
 			await p.keyboard.press('o');
 			await p.getByRole('group', { name: 'All slides' }).getByRole('button').nth(1).click();
 			await at(p, '2.1');
+			// a number there
+			for (const k of ['o', '5', 'Enter']) await p.keyboard.press(k);
+			await at(p, '5.1');
+			equal(await ask(p, (x) => x.overview), false);
+			// full screen and back: nothing is sent again
+			await s.evaluate(() => {
+				const w = window as any;
+				w.pages = 0;
+				const c = new BroadcastChannel(`wolframe:talk:${location.hash.slice(1)}`);
+				c.onmessage = (e) => {
+					w.pages += e.data.is === 'page' ? 1 : 0;
+					w.heard = true;
+				};
+			});
+			await s.bringToFront();
+			await s.keyboard.press('f');
+			await until('full', () => s.evaluate(() => !!document.fullscreenElement));
+			// two quick clicks are two steps, and it stays full
+			await p.evaluate(() =>
+				(document.querySelector('[data-present]') as any).present.act('first')
+			);
+			await at(p, '1.1');
+			await s.mouse.dblclick(...(await middle(s, '[data-slide]')));
+			await at(p, '3.1');
+			equal(await s.evaluate(() => !!document.fullscreenElement), true);
+			await s.keyboard.press('f');
+			await s.getByText('Move this window to the projector').waitFor();
+			deepEqual(await s.evaluate(() => [(window as any).pages, (window as any).heard]), [0, true]);
 		}
 	],
 	[
@@ -271,9 +299,21 @@ await run([
 			await s.locator('[data-slide] path[vector-effect]').waitFor();
 			await p.waitForTimeout(1200);
 			const time = await ask(p, (x) => x.total);
+			// the projector keeps its slide meanwhile
+			await s.evaluate(() => {
+				const w = window as any;
+				w.gone = 0;
+				const look = () => {
+					const slide = document.querySelector('[data-slide]');
+					if (!slide || getComputedStyle(slide).visibility === 'hidden') w.gone++;
+					w.looking = requestAnimationFrame(look);
+				};
+				look();
+			});
 			await p.reload();
 			await p.locator('[data-current] [data-drawn]').waitFor();
 			await at(p, '3.2');
+			equal(await s.evaluate(() => (window as any).gone), 0);
 			ok((await ask(p, (x) => x.total)) >= time, 'the time went back');
 			await p.locator('[data-current] path[vector-effect]').waitFor();
 			await p.getByText('The slides are shown').waitFor();
@@ -293,7 +333,11 @@ await run([
 				await at(p, '5.1');
 				await p.evaluate(() => {
 					const { present } = document.querySelector('[data-present]') as any;
-					present.clock = { ...present.clock, spent: [5000, 5000, 20000, 9000, 0] };
+					present.clock = {
+						...present.clock,
+						spent: [5000, 5000, 20000, 9000, 0],
+						since: Date.now() - 40_000
+					};
 				});
 				await button(p, 'End').click();
 				await p.getByRole('heading', { level: 1 }).waitFor();
@@ -302,10 +346,13 @@ await run([
 			}
 			// the times wait in the browser, and are sent the next time
 			const kept = async () =>
-				(await (await app.server.as(user)(`/api/doc/${id}/runs`)).json()) as unknown[];
+				(await (await app.server.as(user)(`/api/doc/${id}/runs`)).json()) as {
+					slides: { seconds: number }[];
+				}[];
 			equal((await kept()).length, 0);
 			await p.reload();
 			await until('the times are on the server', async () => (await kept()).length === 1);
+			ok((await kept())[0].slides[4].seconds >= 40, 'the last slide has lost its time');
 		}
 	],
 	[
@@ -433,8 +480,9 @@ await run([
 			equal((await talk('2026-12-17T19:58:00.000Z', 30, 60, 90, 60, 30)).status, 200);
 			equal((await talk('2026-12-18T16:02:00.000Z', 20, 80, 70, 40, 20)).status, 200);
 			const p = await presenter(watched(page), app, user, id);
+			// (without Enter: a click anywhere else is enough, and the keys work)
 			await p.getByLabel('Planned length in minutes').fill('4');
-			await p.keyboard.press('Enter');
+			await p.locator('[data-current]').click();
 			await button(p, 'Earlier talks').waitFor();
 			await p.keyboard.press('s');
 			await p.getByText('left of 4:00').waitFor();
@@ -535,6 +583,50 @@ await run([
 			ok(!(await p.locator('[data-here]').innerHTML()).includes('this'));
 			await p.evaluate(() => document.exitFullscreen());
 			await p.locator('[data-here]').waitFor({ state: 'detached' });
+		}
+	],
+	[
+		'a document that has no slides yet, and one too large to be kept in the tab',
+		async (page, app) => {
+			const user = person(page, 'uli');
+			const id = await make(app, user, { 'main.typ': '#nothing-like-that' });
+			const e = watched(page);
+			await e.goto(`${app.urlOf(user)}/d/${id}`);
+			await e.waitForSelector('.cm-content');
+			const p = watched(await page.context().newPage());
+			await p.goto(`${app.urlOf(user)}/d/${id}/present`);
+			await p.getByText('There are no slides yet').waitFor();
+			await e.evaluate((plain) => {
+				const ws = (document.querySelector('[data-workspace]') as any).workspace;
+				const text = ws.files[0].text;
+				text.delete(0, text.length);
+				text.insert(0, plain);
+			}, PLAIN);
+			await p.getByText('Slide 1 of 3').waitFor();
+			// the first step starts the time; a reload without the copy stays at its slide
+			await p.keyboard.press('ArrowRight');
+			await at(p, '2.1');
+			await p.waitForTimeout(500);
+			await p.addInitScript(() => {
+				for (const k of Object.keys(sessionStorage).filter((k) => k.startsWith('wolframe:talk:'))) {
+					const { doc: _, ...rest } = JSON.parse(sessionStorage[k]);
+					sessionStorage[k] = JSON.stringify(rest);
+				}
+			});
+			await p.reload();
+			await p.getByText('Slide 2 of 3').waitFor();
+			equal(await ask(p, (x) => x.running), true);
+			// signing out in another tab: nothing of it stays
+			// (the page stays, so that one can look)
+			await page.context().route('**/logout*', (r) => r.fulfill({ status: 204 }));
+			await e.evaluate((user) => new BroadcastChannel('wolframe:signout').postMessage(user), user);
+			await p.waitForTimeout(500);
+			await p.evaluate(() => window.dispatchEvent(new Event('pagehide')));
+			const left = await p.evaluate(() => [
+				...Object.keys(sessionStorage).filter((k) => k.startsWith('wolframe:talk:')),
+				...Object.keys(localStorage).filter((k) => k === 'wolframe:runs')
+			]);
+			deepEqual(left, []);
 		}
 	],
 	[

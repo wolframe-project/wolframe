@@ -1,6 +1,7 @@
 <script lang="ts">
 	// The window for the projector. It shows what the presenter's window sends, sends back keys and
 	// mouse, and knows nothing else: no notes, no times, no messages.
+	import { untrack } from 'svelte';
 	import { SvelteMap } from 'svelte/reactivity';
 	import Projected from '#lib/components/talk/Projected.svelte';
 	import { Images, type Sheet } from '#lib/drawn.ts';
@@ -49,7 +50,8 @@
 		});
 		const leave = () => say({ is: 'closed' });
 		window.addEventListener('pagehide', leave);
-		say({ is: 'here', deck: null, full });
+		// (not again whenever it fills the screen or stops to)
+		say({ is: 'here', deck: null, full: untrack(() => full) });
 		const awake = stayAwake();
 		return () => {
 			leave();
@@ -124,11 +126,7 @@
 	}}
 />
 
-<div
-	role="presentation"
-	class="fixed inset-0 bg-black"
-	ondblclick={() => !(full && show?.mouse) && fill()}
->
+<div role="presentation" class="fixed inset-0 bg-black" ondblclick={() => !full && fill()}>
 	{#if ended || !show}
 		<div class="grid size-full place-items-center text-center text-[15px]/6 text-[#ddd]">
 			{#if ended}

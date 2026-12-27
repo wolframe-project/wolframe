@@ -88,8 +88,20 @@ export function moved(c: Clock, from: string[], to: string[]): Clock {
 	return { ...c, spent };
 }
 
-/** What is kept, or null when it was only a look. The seconds add up to the total. */
-export function runOf(c: Clock, titles: string[], planned: number | null, now: number): Run | null {
+/** Seconds, as `readRun` takes them; null: there is no planned length. */
+export const plannedOf = (minutes: number | null) =>
+	minutes && minutes > 0 && minutes * 60 <= DAY ? Math.round(minutes * 60) || null : null;
+
+/** What is kept, or null when it was only a look. `slide`: the one that is shown, whose time still goes
+ *  on. The seconds add up to the total. */
+export function runOf(
+	running: Clock,
+	slide: number,
+	titles: string[],
+	planned: number | null,
+	now: number
+): Run | null {
+	const c = pause(running, slide, now);
 	if (c.began === null || total(c, now) < SHORTEST * 1000) return null;
 	if (c.spent.filter((t) => t > 0).length < 2) return null;
 	let sum = 0;

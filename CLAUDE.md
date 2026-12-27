@@ -13,7 +13,7 @@ Run everything through `nix develop -c …`. Only bun, all dependencies are devD
 - The admin routes (`server/admin.ts`, `ADMIN_GROUP`) are the one exception to `access()`: they only read documents and change nothing but `feedback`, and for anybody else they are a 404.
 - Nothing is sent with feedback that its dialog doesn't show: what it shows and what is sent is the same object (`along` in `feedback.svelte.ts`). Text of the document only as the lines with errors, or as the copy with its tick. Admins only ever see it as text.
 - A new feature that can't be seen at once gets an entry in `src/lib/help.ts`, and its keys a line in the README: `tests/help.test.ts` compares them.
-- Notes, times and messages are only for who presents: the slides window (`d/[id]/slides`) gets pages, images, strokes and the pointer (`Message` in `stage.ts`), nothing else, and `+layout.svelte` shows no toast or dialog there. `runs` are only ever the user's own.
+- Notes, times and messages are only for who presents: the slides window (`d/[id]/slides`) gets pages, images, strokes and the pointer (`FromPresenter` in `stage.ts`), nothing else, and `+layout.svelte` shows no toast or dialog there. `runs` are only ever the user's own.
 - A release (`releases`) is never changed or deleted, and outlives its document. Only `src/lib/server/own.ts` decides who gets which package, with `reach.ts` for where it may be used: the importing document counts (`?doc=`), not who reads it. What it has used (`uses`) it keeps. Not there, not released and not yours give the same 404.
 - Changes of the database or of the shape of a document go into `MIGRATIONS.md`.
 - Tests, dev servers and builds get a scratch `DATA_DIR`.

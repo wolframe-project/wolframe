@@ -26,6 +26,13 @@ describe('kept', () => {
 		expect(runs(doc, 'ann')).toEqual([late, old]);
 		expect(db.query('SELECT seconds FROM runs WHERE id = ?').get(late.id)).toEqual({ seconds: 90 });
 	});
+	test('more of the same talk takes its place, less doesn’t', () => {
+		const doc = create('ann', 'Talk');
+		const part = run();
+		const whole = { ...part, slides: [part.slides[0], { title: '', seconds: 300 }] };
+		for (const r of [part, whole, part]) addRun(doc, 'ann', r);
+		expect(runs(doc, 'ann')).toEqual([whole]);
+	});
 	test('only for who gave the talk', () => {
 		const doc = create('ann', 'Talk');
 		const mine = run();
@@ -33,7 +40,7 @@ describe('kept', () => {
 		expect(runs(doc, 'ben')).toEqual([]);
 		removeRun(doc, 'ben', mine.id);
 		// the same id from somebody else changes nothing
-		addRun(doc, 'ben', { ...mine, planned: 1 });
+		addRun(doc, 'ben', { ...mine, slides: [{ title: 'x', seconds: 999 }] });
 		expect(runs(doc, 'ann')).toEqual([mine]);
 		expect(runs(doc, 'ben')).toEqual([]);
 		removeRun(doc, 'ann', mine.id);

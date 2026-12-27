@@ -144,19 +144,31 @@
 	const inMinutes = (s: number | null | undefined) => (s ? String(Math.round(s / 6) / 10) : '');
 	let minutes = $derived(inMinutes(p?.planned));
 	function plan() {
-		const n = Number(minutes.replace(',', '.'));
-		p!.planned = n > 0 && n <= 1440 ? Math.round(n * 60) : null;
+		p!.planned = times.plannedOf(Number(minutes.replace(',', '.')));
 		minutes = inMinutes(p!.planned);
 	}
 	/** The focus stays where the keys work. */
 	const calmly = (e: MouseEvent) => e.preventDefault();
+
+	/** A click anywhere else is the end of writing the planned length: our buttons and the slide don't
+	 *  take the focus, and in the field the keys would do nothing. */
+	function written(e: PointerEvent) {
+		const field = document.activeElement;
+		if (field instanceof HTMLInputElement && !field.closest('label')?.contains(e.target as Node))
+			field.blur();
+	}
 
 	/** For the browser tests. */
 	const expose = (p: Present) => (el: HTMLElement) => void Object.assign(el, { present: p });
 </script>
 
 <svelte:head><title>{title ? `Presenting ${title}` : 'Wolframe'}</title></svelte:head>
-<svelte:window bind:innerWidth={width} onkeydown={key} onpointerup={() => p?.touched()} />
+<svelte:window
+	bind:innerWidth={width}
+	onkeydown={key}
+	onpointerdowncapture={written}
+	onpointerup={() => p?.touched()}
+/>
 <svelte:document
 	onfullscreenchange={() => {
 		if (p && !document.fullscreenElement) p.here = false;

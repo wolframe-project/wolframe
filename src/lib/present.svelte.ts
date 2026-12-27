@@ -11,7 +11,7 @@ import { become, whatChanges } from './history.ts';
 import { files, mainOf } from './project.ts';
 import { letFill, openSlides, SLIDES } from './screens.ts';
 import type { DocInfo } from './server/docs.ts';
-import { holdOpen } from './signout.ts';
+import { holdOpen, onSignOut } from './signout.ts';
 import { noteIn } from './speak.ts';
 import * as stage from './stage.ts';
 import { openDoc, type Sync } from './sync.ts';
@@ -46,6 +46,8 @@ type Kept = {
 	clock: times.Clock;
 	planned: number | null;
 	strokes: Record<number, stage.Stroke[]>;
+	/** The main file, if the server can't be asked. */
+	main?: string | null;
 	/** The document as it is presented, in base64; not there if it is too large. */
 	doc?: string;
 };
@@ -125,7 +127,15 @@ export class Present {
 	#line = false;
 	#kept: string | undefined;
 	#closed = false;
+	/** Somebody signs out: nothing of the talk stays in this browser. */
+	#signedOut = false;
+	/** A file couldn't be fetched. */
+	#missing = false;
+	#mainFile: string | null | undefined;
+	/** On the slide, one after the other. */
+	#clicks: Promise<void> = Promise.resolve();
 	#release: () => void;
+	#heard: () => void;
 	#stop: () => void;
 	#timers: ReturnType<typeof setInterval>[];
 
@@ -137,6 +147,10 @@ export class Present {
 	) {
 		this.sync = openDoc(user, id);
 		this.#release = holdOpen(user);
+		this.#heard = onSignOut(user, () => {
+			this.#signedOut = true;
+			this.#forget();
+		});
 		const kept = this.#keptBefore();
 		this.#name = kept?.channel ?? stage.newName();
 		if (kept) {
@@ -155,8 +169,13 @@ export class Present {
 			setInterval(() => this.#ping(), PING)
 		];
 		this.#stop = $effect.root(() => {
-			$effect(() => this.#say(this.#show()));
-			$effect(() => this.#say({ is: 'strokes', strokes: this.drawing }));
+			// (without slides nothing is said: after a reload the projector keeps what it has)
+			$effect(() => {
+				if (this.deck) this.#say(this.#show());
+			});
+			$effect(() => {
+				if (this.deck) this.#say({ is: 'strokes', strokes: this.drawing });
+			});
 			$effect(() => {
 				void [this.at, this.clock, this.planned, this.#strokes];
 				clearTimeout(this.#keeping);
@@ -165,18 +184,23 @@ export class Present {
 		});
 		window.addEventListener('pagehide', this.#onLeave);
 		this.#say({ is: 'there' });
-		void this.#open(page, kept?.doc);
+		void this.#open(page, kept).catch((e) => {
+			this.made = null;
+			this.empty = !this.deck;
+			throw e;
+		});
 		void unsent.send(user).then(() => this.#loadRuns());
 	}
 
 	// ---- the slides ----
 
-	async #open(page: number, kept?: string) {
+	async #open(page: number, kept: Kept | null) {
 		this.info = await api<DocInfo>('GET', `/api/doc/${this.id}`).catch(() => null);
-		if (kept)
+		this.#mainFile = this.info ? this.info.main : kept?.main;
+		if (kept?.doc)
 			Y.applyUpdate(
 				this.#shown,
-				Uint8Array.from(atob(kept), (c) => c.charCodeAt(0))
+				Uint8Array.from(atob(kept.doc), (c) => c.charCodeAt(0))
 			);
 		else {
 			await this.#here();
@@ -184,21 +208,32 @@ export class Present {
 		}
 		if (this.#closed) return;
 		this.#compiler = openCore(this.#shown, () => this.#main(), this.#blob, this.id);
-		const deck = await this.#draw((n, of) => (this.made = [n, of]));
-		if (this.#closed) return;
-		this.made = null;
-		if (!deck) return void (this.empty = true);
-		this.planned ??= deck.minutes && deck.minutes * 60;
-		this.#take(deck);
-		if (!kept) {
-			this.at = talk.spotOf(deck.slides, page) ?? talk.first(deck.slides);
-			this.#kept = this.#write();
+		let deck: Deck | null;
+		while (!(deck = await this.#draw((n, of) => (this.made = [n, of])))) {
+			if (this.#closed) return;
+			this.made = null;
+			this.empty = true;
+			await new Promise((r) => setTimeout(r, 2000));
+			if (this.#closed) return;
+			// somebody may have written the first slide, or the server is there again
+			if (!kept?.doc) become(this.#shown, this.sync.doc);
+			if (!this.#missing) continue;
+			this.#missing = false;
+			this.#compiler.close();
+			this.#compiler = openCore(this.#shown, () => this.#main(), this.#blob, this.id);
 		}
+		if (this.#closed) return void deck.images.close();
+		this.made = null;
+		this.empty = false;
+		this.planned ??= times.plannedOf(deck.minutes);
+		this.#take(deck);
+		if (!kept) this.at = talk.spotOf(deck.slides, page) ?? talk.first(deck.slides);
+		this.#kept = kept?.doc ?? this.#write();
 		this.#keep();
 		this.sync.doc.getMap('files').observeDeep(this.#onChange);
 		this.#onChange();
 	}
-	#main = () => mainOf(files(this.#shown), this.info?.main);
+	#main = () => mainOf(files(this.#shown), this.#mainFile);
 	/** Until the server's state is here, or it is clear that the copy of this browser has to do. */
 	async #here() {
 		for (let i = 0; i < 100 && !this.#closed; i++) {
@@ -211,8 +246,15 @@ export class Present {
 	}
 	#blob = async (hash: string): Promise<Uint8Array | null> => {
 		const url = `/api/doc/${this.id}/blob/${hash}`;
-		const r = noted(await fetch(url, { redirect: 'manual' }), url);
-		return r.ok ? new Uint8Array(await r.arrayBuffer()) : null;
+		try {
+			const r = noted(await fetch(url, { redirect: 'manual' }), url);
+			if (r.ok) return new Uint8Array(await r.arrayBuffer());
+		} catch (e) {
+			this.#missing = true;
+			throw e;
+		}
+		this.#missing = true;
+		return null;
 	};
 	/** All pages of what has just been compiled; null: there are none. */
 	async #draw(made?: (n: number, of: number) => void): Promise<Deck | null> {
@@ -283,7 +325,10 @@ export class Present {
 		this.taking = true;
 		try {
 			const info = await api<DocInfo>('GET', `/api/doc/${this.id}`).catch(() => null);
-			if (info) this.info = info;
+			if (info) {
+				this.info = info;
+				this.#mainFile = info.main;
+			}
 			const doc = this.#write();
 			become(this.#shown, this.sync.doc);
 			const c = this.#compiler!;
@@ -326,7 +371,11 @@ export class Present {
 	go(to: talk.Spot) {
 		if (!this.deck || to === this.at) return;
 		const now = Date.now();
-		this.clock = times.move(this.clock, this.at.slide, to.slide, now);
+		// (a step on the same slide starts the time, too)
+		const on = to.slide === this.at.slide && to.step > this.at.step && !this.begun;
+		this.clock = on
+			? times.start(this.clock, now)
+			: times.move(this.clock, this.at.slide, to.slide, now);
 		this.now = now;
 		if (to.slide !== this.at.slide) {
 			this.frame = null;
@@ -346,7 +395,7 @@ export class Present {
 		const now = Date.now();
 		const typed = this.typed;
 		if (action !== 'erase' && action !== 'nothing') this.typed = '';
-		if (this.overview && this.#inOverview(action)) return;
+		if (this.overview && !typed && this.#inOverview(action)) return;
 		switch (action) {
 			case 'forward':
 				return this.go(talk.forward(all, this.at));
@@ -393,7 +442,7 @@ export class Present {
 				return void (this.typed = typed.slice(0, -1));
 			case 'enter': {
 				const slide = Number(typed) - 1;
-				if (all[slide]) this.go({ slide, step: 0 });
+				if (all[slide]) this.pick(slide);
 			}
 		}
 	};
@@ -405,7 +454,7 @@ export class Present {
 			this.picked = Math.min(last, Math.max(0, this.picked + by[action]));
 		else if (action === 'first') this.picked = 0;
 		else if (action === 'last') this.picked = last;
-		else if (action === 'enter' && !this.typed) this.pick(this.picked);
+		else if (action === 'enter') this.pick(this.picked);
 		else return false;
 		return true;
 	}
@@ -454,7 +503,8 @@ export class Present {
 		if (this.tool === 'pointer') this.pointer = what === 'out' ? null : on;
 		else if (this.tool === 'pen') this.#pen(what, on);
 		else if (this.tool === 'magnifier') this.#magnify(what, far ? at : on, far);
-		else if (what === 'down') void this.#click(on, far);
+		else if (what === 'down')
+			this.#clicks = this.#clicks.then(() => this.#click(on, far)).catch(() => {});
 	}
 	#pen(what: stage.Mouse, at: stage.Point) {
 		if (what === 'down') {
@@ -485,16 +535,23 @@ export class Present {
 	/** A link on the slide; beside one a click on the projector goes on, here it does nothing. */
 	async #click([x, y]: stage.Point, far: boolean) {
 		const { at, deck } = this;
-		const page = talk.pageAt(deck!.slides, at)!;
-		const { width, height } = deck!.pages[page];
-		const jump = await this.#compiler?.fromClick(page, x * width, y * height);
-		if (this.at !== at || this.deck?.id !== deck!.id) return;
+		if (!deck || this.after) return;
+		const page = talk.pageAt(deck.slides, at)!;
+		const { width, height } = deck.pages[page];
+		// The talk doesn't wait for the compiler, which may be busy, or have other pages already.
+		const jump = this.taking
+			? null
+			: await Promise.race([
+					this.#compiler?.fromClick(page, x * width, y * height),
+					new Promise<null>((r) => setTimeout(() => r(null), 300))
+				]);
+		if (this.at !== at || this.deck?.id !== deck.id) return;
 		if (jump && 'url' in jump) {
 			// (never over the slides)
 			if (!far && /^https?:/.test(jump.url)) window.open(jump.url, '_blank', 'noopener');
 			return;
 		}
-		const spot = jump && 'place' in jump && talk.spotOf(deck!.slides, jump.place.page);
+		const spot = jump && 'place' in jump && talk.spotOf(deck.slides, jump.place.page);
 		if (spot) this.go(spot);
 		else if (far) this.act('forward');
 	}
@@ -574,7 +631,9 @@ export class Present {
 			this.runs = [...waiting.filter((w) => !runs?.some((r) => r.id === w.id)), ...(runs ?? [])];
 	}
 	#result(): times.Run | null {
-		const run = this.deck && times.runOf(this.clock, this.deck.titles, this.planned, Date.now());
+		const run =
+			this.deck &&
+			times.runOf(this.clock, this.at.slide, this.deck.titles, this.planned, Date.now());
 		return run && { ...run, id: this.#run };
 	}
 	/** The slides go, the times are kept. */
@@ -634,7 +693,7 @@ export class Present {
 	}
 	#keep() {
 		clearTimeout(this.#keeping);
-		if (!this.deck || this.#closed) return;
+		if (!this.deck || this.#closed || this.#signedOut) return;
 		const kept: Kept = {
 			run: this.#run,
 			channel: this.#name,
@@ -642,6 +701,7 @@ export class Present {
 			clock: this.clock,
 			planned: this.planned,
 			strokes: this.#strokes,
+			main: this.#mainFile,
 			doc: this.#kept
 		};
 		try {
@@ -658,6 +718,7 @@ export class Present {
 	/** The window is closed or loaded again, nobody can say which: the times are written down, and taken
 	 *  back if it comes again. */
 	#onLeave = () => {
+		if (this.#signedOut) return;
 		this.#keep();
 		const run = this.#result();
 		if (run) unsent.keep(this.user, this.id, run);
@@ -671,6 +732,7 @@ export class Present {
 		this.#timers.forEach(clearInterval);
 		for (const t of [this.#gone, this.#look, this.#keeping]) clearTimeout(t);
 		this.#stop();
+		this.#heard();
 		this.#channel.close();
 		this.#compiler?.close();
 		this.deck?.images.close();

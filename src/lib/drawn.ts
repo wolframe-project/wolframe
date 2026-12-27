@@ -3,7 +3,7 @@
 // out, and all pages share them.
 import { parse } from './patch.ts';
 
-const DATA = /data:(image\/[\w.+-]+);base64,([A-Za-z0-9+/]+=*)/g;
+const DATA = /(<image\b[^>]*?href=")(data:(image\/[\w.+-]+);base64,([A-Za-z0-9+/]+=*))(?=")/g;
 const PUT = /picture:(\d+)/g;
 
 /** A page without its images: `picture:3` stands where the fourth was. */
@@ -14,14 +14,14 @@ export function taker() {
 	const known = new Map<string, number>();
 	const images: Blob[] = [];
 	const take = (svg: string) =>
-		svg.replace(DATA, (all, type: string, data: string) => {
+		svg.replace(DATA, (_, tag: string, all: string, type: string, data: string) => {
 			let n = known.get(all);
 			if (n === undefined) {
 				known.set(all, (n = images.length));
 				const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
 				images.push(new Blob([bytes], { type }));
 			}
-			return `picture:${n}`;
+			return `${tag}picture:${n}`;
 		});
 	return { take, images };
 }

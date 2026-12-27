@@ -153,16 +153,34 @@ describe('time', () => {
 	});
 	test('what is kept adds up', () => {
 		const c = { spent: [10_400, 10_400, 10_400], since: null, began: 0 };
-		const r = times.runOf(c, ['a', 'b', 'c', 'd'], 1200, 0)!;
+		const r = times.runOf(c, 0, ['a', 'b', 'c', 'd'], 1200, 0)!;
 		expect(r.slides.map((s) => s.seconds)).toEqual([10, 11, 10, 0]);
 		expect(times.lengthOf(r)).toBe(31);
 		expect(times.readRun(JSON.parse(JSON.stringify(r)))).toEqual(r);
 	});
+	test('the slide that is shown at the end has its time', () => {
+		const c = { spent: [60_000, 60_000], since: 1_000_000, began: 0 };
+		const r = times.runOf(c, 2, ['a', 'b', 'c'], null, 1_300_000)!;
+		expect(r.slides.map((s) => s.seconds)).toEqual([60, 60, 300]);
+	});
+	test('a planned length', () => {
+		expect([8.2, 12.34, 1440, 1500, 0, 0.001, -1, NaN, null].map(times.plannedOf)).toEqual([
+			492,
+			740,
+			86_400,
+			null,
+			null,
+			null,
+			null,
+			null,
+			null
+		]);
+	});
 	test('a look isn’t a run', () => {
 		const c = (...spent: number[]) => ({ spent, since: null, began: 0 });
-		expect(times.runOf(c(29_000, 500), ['a', 'b'], null, 0)).toBeNull();
-		expect(times.runOf(c(90_000), ['a', 'b'], null, 0)).toBeNull();
-		expect(times.runOf(times.newClock(), ['a'], null, 0)).toBeNull();
+		expect(times.runOf(c(29_000, 500), 0, ['a', 'b'], null, 0)).toBeNull();
+		expect(times.runOf(c(90_000), 0, ['a', 'b'], null, 0)).toBeNull();
+		expect(times.runOf(times.newClock(), 0, ['a'], null, 0)).toBeNull();
 	});
 	test('as it is written', () => {
 		expect([0, 59.9, 522, 3727, -5].map(times.clock)).toEqual([

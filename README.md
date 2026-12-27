@@ -73,7 +73,7 @@ A table is normal text. A right click in one and "Edit table…" opens a window 
 "Present" at the top (for a document with slides) or in the ⋯ menu opens the presenter's window: the slide, the next step, your notes, the time. "Open the slides" there opens the window for the projector. Everybody who can open a document can present it.
 
 - **On the projector:** Chrome puts the window on the second screen by itself, once you have allowed it. In Firefox drag it there and press F. With one screen, "Present here" shows the slides in full screen, without notes.
-- **The slides stay as they were at the start**, whoever goes on writing; "Take over" fetches the changes. Once they are there, the talk needs no internet, and either window can be loaded again.
+- **The slides stay as they were at the start**, whoever goes on writing; "Take over" fetches the changes. Once they are there, the talk needs no internet. Either window can be loaded again and goes on where it was; only that needs the server.
 - **Notes:** `#speaker-note[…]` with Touying, `#metadata("…") <speaker-note>` everywhere else, also with Polylux, whose own notes don't work with Typst 0.15. "Insert a speaker note" in quick open writes the right one. Leave Touying's `show-notes-on-second-screen` off: it prints them beside the slide.
 - **Time:** "End" shows how long each slide took, beside your last talk or the average of all. The steps of a slide count together. Only you can see it; talks under 30 seconds aren't kept.
 
