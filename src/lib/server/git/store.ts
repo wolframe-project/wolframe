@@ -47,9 +47,9 @@ export type Place = {
 	/** Its folder, '' = the top. */
 	folder: string;
 	files: Kept[];
-	/** Files of the document (their ids) that stay out: what has their name in the repository now is
+	/** Files of the document that stay out as long as they are called that: what has their name in the repository now is
 	 *  something that a document can't hold. */
-	out?: string[];
+	out?: { id: string; path: string }[];
 };
 
 const COLUMNS =

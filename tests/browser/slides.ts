@@ -518,7 +518,8 @@ await run([
 			await p.keyboard.press('ArrowRight');
 			await p.getByRole('region', { name: 'Slide 4', exact: true }).waitFor();
 			await button(p, 'All slides').click();
-			equal(await p.getByRole('listitem').count(), 5);
+			// (not what is in a message that is just going)
+			equal(await p.locator('div[role=listitem]').count(), 5);
 			await look(p, 'all');
 			await button(p, 'One line').click();
 			await button(p, 'Nothing').click();

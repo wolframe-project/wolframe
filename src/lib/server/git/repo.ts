@@ -427,8 +427,10 @@ const dated = (at: string) => {
 const byTitle = (a: { title: string }, b: { title: string }) =>
 	a.title.localeCompare(b.title, 'en');
 /** What of the document isn't kept out by something else in the repository. */
+const isOut = (f: Live, out: Place['out']) =>
+	!!out?.some((o) => o.id === f.id && o.path === f.path);
 const inside = (files: Live[], p?: Place) =>
-	p?.out?.length ? files.filter((f) => !p.out!.includes(f.id)) : files;
+	p?.out?.length ? files.filter((f) => !isOut(f, p.out)) : files;
 
 /** What waits in one document. */
 async function waits(r: Repo, all: Place[], d: Doc) {
@@ -439,7 +441,7 @@ async function waits(r: Repo, all: Place[], d: Doc) {
 	const large: string[] = [];
 	const files = changes(p?.files ?? [], await items(inside(now, p), p?.files ?? [], large));
 	const left = [
-		...now.filter((f) => !committable(f.path) || p?.out?.includes(f.id)).map((f) => f.path),
+		...now.filter((f) => !committable(f.path) || isOut(f, p?.out)).map((f) => f.path),
 		...large
 	];
 	return { p, left, files, title: !r.doc && !!p && !fits(p.folder, d.title) };
@@ -674,7 +676,7 @@ type Part = {
 	/** The same without what isn't committed here, if there was nothing to choose. */
 	clean: Merged[] | null;
 	/** Files that stay as they are, and out of Git: see `Place`. */
-	out: string[];
+	out: NonNullable<Place['out']>;
 };
 /** Somebody has written in a file that was about to go: it has to be worked out once more. */
 class Again extends Error {}
@@ -749,7 +751,7 @@ async function pullOnce(
 		if (folder === undefined) continue;
 		const b = within(wasThere.entries, last?.folder).held;
 		const { held: t, others } = within(isThere.entries, folder);
-		if (!t.length && !others.size) {
+		if (!t.length && !b.some((e) => others.has(e.path))) {
 			if (b.length) lost.add(d.id);
 			continue; // (its files stay here)
 		}
@@ -764,9 +766,9 @@ async function pullOnce(
 			.filter(
 				(f) =>
 					others.has(f.path) &&
-					(wasOut.includes(f.id) || [...was].some(([k, x]) => x === f && others.has(k.path)))
+					(isOut(f, wasOut) || [...was].some(([k, x]) => x === f && others.has(k.path)))
 			)
-			.map((f) => f.id);
+			.map(({ id, path }) => ({ id, path }));
 		if (sum(b) === sum(t) && out.length === wasOut.length) {
 			if (!loaded) forget(d.id);
 			continue;
@@ -784,7 +786,7 @@ async function pullOnce(
 		);
 		const theirs = await described(repo, t, known);
 		const ours = await items(
-			files.filter((f) => !out.includes(f.id)),
+			files.filter((f) => !isOut(f, out)),
 			(now ?? last)?.files ?? []
 		);
 		const [oursOf, theirsOf] = [pair(bases, ours), followed(bases, theirs)];
@@ -799,7 +801,7 @@ async function pullOnce(
 			const then = now
 				? withIds(await described(repo, within(isHere.entries, now.folder).held, known), now.files)
 				: bases.map((x) => ({ ...x }));
-			const committed = then.filter((x) => !x.id || !out.includes(x.id));
+			const committed = then.filter((x) => !x.id || !out.some((o) => o.id === x.id));
 			const thenOf = pair(bases, committed);
 			const c = await merge(repo, {
 				...both,
@@ -973,19 +975,14 @@ async function apply(
 				// somebody has made a folder of that name there
 				folder = freeFolder(d?.title ?? folder, tops);
 			moves.push({ from, to: folder, files });
-			next.push({ doc: p.doc, folder, files, ...(x?.out.length && { out: x.out }) });
+			const out = x ? x.out : p.out;
+			next.push({ doc: p.doc, folder, files, ...(out?.length && { out }) });
 		}
 		for (const p of there) {
 			if (placeIn(here, p.doc)) continue;
 			// found there, or back in this repository: as it is there. Taken out here and not changed
 			// there: it goes. Taken out here and changed there: nobody's work is deleted
-			if (
-				placeIn(
-					done.map((x) => ({ doc: x.d.id, folder: '', files: [] })),
-					p.doc
-				)
-			)
-				next.push(p);
+			if (done.some((x) => x.d.id === p.doc)) next.push(p);
 			else if (!theirsNow.has(p.doc)) moves.push({ from: p.folder, to: null, files: [] });
 		}
 		const tree = await putTree(
@@ -1057,7 +1054,8 @@ function touchedMeanwhile({ d, going }: { d: Doc; going: Item[] }) {
 	const now = new Map(filesOf(d.id).map((f) => [f.id, f]));
 	return going.some((o) => {
 		const f = now.get(o.id);
-		return !!f && (f.text ? f.text.toString() !== o.text : f.blob !== o.blob);
+		// (a picture that hasn't arrived here is only known by what it was)
+		return !!f && (f.text ? f.text.toString() !== o.text : !!o.blob && f.blob !== o.blob);
 	});
 }
 

@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test';
 import * as Y from 'yjs';
 import type { Choice, GitPull } from '../src/lib/git.ts';
-import { addBlob, addText, files, removeFile, rename } from '../src/lib/project.ts';
+import { addBlob, addText, files, removeFile, rename, replaceFile } from '../src/lib/project.ts';
 import type { User } from '../src/lib/server/access.ts';
 import { db, putBlob } from '../src/lib/server/db.ts';
 import {
@@ -1055,6 +1055,33 @@ describe('nothing is lost, and nothing ends up in the wrong place', () => {
 		// small again: both are asked for
 		there.commit('hers', { 'data.csv': 'a,b,c\n' });
 		expect((await pull(id, bo)).places).toMatchObject([{ path: 'data.csv' }]);
+	});
+	test('only something with a dot is left there: the document stays', async () => {
+		const { doc, id, there } = await equal({ 'main.typ': 'a\n' });
+		there.commit('hers', { '.gitignore': 'x\n', 'main.typ': null });
+		await pullNow(id);
+		expect(texts(doc)).toEqual({ 'main.typ': 'a\n' });
+		expect(await waiting(id, doc)).toEqual(['new main.typ']);
+	});
+	test('a file that stays out is in again under another name', async () => {
+		const { doc, id, there } = await equal({ 'main.typ': 'a\n', 'data.csv': 'a,b\n' });
+		there.commit('hers', { 'data.csv': null }, (d) => symlinkSync('main.typ', join(d, 'data.csv')));
+		await pullNow(id);
+		expect(await waiting(id, doc)).toEqual([]);
+		edit(doc, (d) => rename(d, file(d, 'data.csv').id, 'mine.csv'));
+		expect(await waiting(id, doc)).toEqual(['new mine.csv']);
+		await commit(id, bo, 'mine');
+		await push(id);
+		expect(there.files()['mine.csv']).toBe('a,b\n');
+	});
+	test('a picture that never arrived here can be deleted there', async () => {
+		const { doc, id, there } = await equal({ 'main.typ': 'a\n' });
+		there.commit('hers', { 'a.png': new Uint8Array([137, 80, 78, 71, 0, 1]) });
+		await pullNow(id);
+		edit(doc, (d) => replaceFile(d, file(d, 'a.png').id, { blob: 'ab'.repeat(32) }));
+		there.commit('hers', { 'a.png': null });
+		await pullNow(id);
+		expect(Object.keys(texts(doc))).toEqual(['main.typ']);
 	});
 	test('a file of ours that is too large stays out, and says so', async () => {
 		const film = { path: 'film.bin', bytes: new Uint8Array(51 * 2 ** 20) };
