@@ -314,6 +314,7 @@
 		aria-label="Help"
 		aria-expanded={help}
 		class="grid size-8.5 shrink-0 place-items-center rounded-lg text-muted-foreground outline-hidden hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted aria-expanded:text-foreground"
+		onmousedown={(e) => e.preventDefault()}
 		onclick={toggleHelp}
 	>
 		<CircleQuestionMark class="size-4" />

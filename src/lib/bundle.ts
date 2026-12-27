@@ -31,7 +31,7 @@ export async function withPackages(
 	files: Packed[],
 	main: string,
 	get: (name: string, version: string) => Promise<Packed[] | null>
-): Promise<{ files: Packed[]; missing: string[] }> {
+): Promise<{ files: Packed[]; missing: string[]; packages: string[] }> {
 	const seen = new Set<string>();
 	const missing: string[] = [];
 	const packages: Packed[] = [];
@@ -51,12 +51,17 @@ export async function withPackages(
 		}
 	}
 	await follow(files);
-	if (!packages.length) return { files, missing };
+	const specs = [...seen].map((s) => `@${s}`).filter((s) => !missing.includes(s));
+	if (!packages.length) return { files, missing, packages: specs };
 	packages.push({
 		path: 'typst-packages/README.txt',
 		bytes: new TextEncoder().encode(README(main))
 	});
 	// (an imported ZIP can have brought the folder along already)
 	const new_ = new Set(packages.map((f) => f.path));
-	return { files: [...files.filter((f) => !new_.has(f.path)), ...packages], missing };
+	return {
+		files: [...files.filter((f) => !new_.has(f.path)), ...packages],
+		missing,
+		packages: specs
+	};
 }

@@ -66,6 +66,7 @@ Run everything through `nix develop -c …`. Only bun, all dependencies are devD
 - A cursor is sent only after the text it stands in, or the others can't place it (`#moved` in `sync.ts`).
 - Only the copy of someone's own document brings back what the server has lost (`#orphaned`): `state` says `own`. A removed team admin's must not.
 - Blobs are kept by three tables: `doc_blobs`, `releases` and `feedback`. `cleanBlobs()` and `reclaimBlob()` (`server/db.ts`) must know every one, or a blob is deleted, or handed to whoever knows its hash.
+- What the browser asks the server for past `api()` goes through `noted()` (`trail.ts`), so that feedback shows what failed.
 - The browser tests start with the tour already offered (`app-server.ts`).
 - The content security policy is in `vite.config.ts`; the browser tests fail when it blocks something.
 - `sed` inside `nix develop` may be GNU's, outside it is the Mac's.

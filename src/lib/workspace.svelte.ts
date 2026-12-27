@@ -20,13 +20,14 @@ import { openDoc, type Sync } from './sync.ts';
 import { Steps, type Ground } from './steps.ts';
 import { TableEditing, WHY } from './table.svelte.ts';
 import * as tabs from './tabs.ts';
+import { noted } from './trail.ts';
 import { nameOf } from './tree.ts';
 import { unzip, zip, type Packed } from './zip.ts';
 
 /** The files of a package of our own (`markus/sheet`), null if it can't be had. */
 async function packageFiles(name: string, version: string, doc: string): Promise<Packed[] | null> {
 	const url = `/packages/${name}-${version}.zip?doc=${doc}`;
-	const r = await fetch(url, { redirect: 'manual' }).catch(() => null);
+	const r = noted(await fetch(url, { redirect: 'manual' }).catch(() => null), url);
 	if (!r?.ok) return null;
 	// the folders above, except the first one, which `unzip` takes away
 	const top = `${name}/${version}/`.replace(/^.*?\//, '');
@@ -170,7 +171,8 @@ export class Workspace {
 	blob = async (hash: string): Promise<Uint8Array | null> => {
 		const here = this.uploads.get(hash);
 		if (here) return here;
-		const r = await fetch(`/api/doc/${this.sync.id}/blob/${hash}`, { redirect: 'manual' });
+		const url = `/api/doc/${this.sync.id}/blob/${hash}`;
+		const r = noted(await fetch(url, { redirect: 'manual' }), url);
 		return r.ok ? new Uint8Array(await r.arrayBuffer()) : null;
 	};
 
@@ -321,8 +323,11 @@ export class Workspace {
 
 	/** All files as a ZIP, also those the server doesn't have yet, and with `packages` the own ones it
 	 *  imports. `missing`: couldn't be had. */
-	async zip(packages: boolean): Promise<{ bytes: Uint8Array<ArrayBuffer>; missing: string[] }> {
+	async zip(
+		packages: boolean
+	): Promise<{ bytes: Uint8Array<ArrayBuffer>; missing: string[]; packages: string[] }> {
 		const missing: string[] = [];
+		let along: string[] = [];
 		const all = await Promise.all(
 			files(this.sync.doc).map(async (f) => {
 				const bytes = f.text
@@ -339,9 +344,10 @@ export class Workspace {
 				packageFiles(name, version, this.sync.id)
 			);
 			out = more.files;
+			along = more.packages;
 			missing.push(...more.missing);
 		}
-		return { bytes: zip(out) as Uint8Array<ArrayBuffer>, missing };
+		return { bytes: zip(out) as Uint8Array<ArrayBuffer>, missing, packages: along };
 	}
 
 	/** The first page changed and isn't in the picture for the list of documents. */

@@ -83,6 +83,9 @@ describe('what is kept', () => {
 			[400, pack(report({ context: { ...report().context, rows: ['x'] as never } }))],
 			[400, pack(null as never)],
 			[413, pack(report({ text: 'x'.repeat(MAX_TEXT + 1) }))],
+			// small when packed, but a lot to unpack and to read
+			[400, zip([{ path: 'report.json', bytes: new Uint8Array(100 * 2 ** 20).fill(91) }])],
+			[400, zip([{ path: 'other.json', bytes: new Uint8Array(1) }])],
 			[413, pack(report({ context: { ...report().context, trail: ['x'.repeat(100_001)] } }))],
 			[400, pack(report(), new TextEncoder().encode('<svg onload="alert(1)"/>'))],
 			[400, pack(report(), null, new TextEncoder().encode('no zip'))]

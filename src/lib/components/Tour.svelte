@@ -3,13 +3,24 @@
 	// and leaves out what isn't on the screen.
 	import { Dialog } from 'bits-ui';
 	import { untrack } from 'svelte';
+	import { page } from '$app/state';
 	import { keyText } from '#lib/keys.ts';
 	import { Button } from './ui/button/index.ts';
 
-	let { readOnly, close }: { readOnly: boolean; close: () => void } = $props();
+	let {
+		role,
+		close,
+		back
+	}: {
+		/** What somebody can do here decides what they are told. */
+		role: 'owner' | 'write' | 'read';
+		close: () => void;
+		/** Puts the focus where it was. */
+		back: () => void;
+	} = $props();
 
-	/** `…` are keys. */
-	const STOPS: { at: string; title: string; text: string; read?: string }[] = [
+	/** `…` are keys. `write`: for who can write but isn't the owner, `read`: who can only read. */
+	const STOPS: { at: string; title: string; text: string; write?: string; read?: string }[] = [
 		{
 			at: 'files',
 			title: 'Files and tabs',
@@ -35,6 +46,8 @@
 			at: 'share',
 			title: 'Write together',
 			text: 'Give somebody the document, to write or only to read. You see each other’s cursors, and nothing gets lost when two write at once.',
+			write:
+				'Who has this document, and who can add people. You see each other’s cursors, and nothing gets lost when two write at once.',
 			read: 'Who has this document, and who can give you more rights.'
 		},
 		{
@@ -46,7 +59,7 @@
 		{
 			at: 'help',
 			title: 'And here is the rest',
-			text: 'Everything with its keys, to look up at any time, also with `F1`. Beside it you can tell us what is wrong or missing.'
+			text: `Everything with its keys, to look up at any time, also with \`F1\`.${page.data.feedback ? ' Beside it you can tell us what is wrong or missing.' : ''}`
 		}
 	];
 	type Box = { left: number; top: number; width: number; height: number };
@@ -124,12 +137,15 @@
 					e.preventDefault();
 					document.querySelector<HTMLElement>('[data-tour-next]')?.focus();
 				}}
-				onCloseAutoFocus={(e: Event) => e.preventDefault()}
+				onCloseAutoFocus={(e: Event) => {
+					e.preventDefault();
+					back();
+				}}
 			>
 				<div bind:clientHeight={() => height, (h) => (height = h + 27)}>
 					<Dialog.Title class="mb-1 text-sm font-semibold">{stop.title}</Dialog.Title>
 					<Dialog.Description class="text-muted-foreground">
-						{#each ((readOnly && stop.read) || stop.text).split('`') as p, k (k)}{#if k % 2}<kbd
+						{#each ((role !== 'owner' && stop[role]) || stop.text).split('`') as p, k (k)}{#if k % 2}<kbd
 									class="rounded-[5px] bg-muted px-1.5 py-px font-sans text-[11.5px] font-medium whitespace-nowrap text-foreground"
 								>
 									{keyText(p)}

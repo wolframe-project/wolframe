@@ -13,6 +13,9 @@ Small things that follow from these and aren't in the artifact:
 - "Sign in" in the dialog when the login has ended, and "The copy can't be made: …" when a file can't be loaded.
 - The help says "A few stops" instead of seven: the tour leaves out what isn't on the screen, as the list of files in a narrow window.
 - "Nothing done yet" in the empty list "Done", and "Nothing found" when searching.
-- For somebody who can only read, three cards of the tour say something else.
+- What somebody can do decides what tour and help say: readers hear nothing about writing or replacing, and only an owner that they can add people.
+- While feedback is sent nothing in the dialog can be changed, and Escape doesn't close it; "Cancel" stops it, and the text stays.
+- The row "Copy" names the packages that are in it.
+- F1 a second time closes the help, and the focus goes back to where it was.
 
 A screen, state or dialog that is missing there, or has to look different, goes into the artifact first and waits for an OK.

@@ -1,5 +1,6 @@
 import { attempt } from './api.ts';
 import { choose } from './choice.svelte.ts';
+import { feedback } from './feedback.svelte.ts';
 import type { DocInfo } from './server/docs.ts';
 import { copies, dropCopy } from './sync.ts';
 
@@ -57,6 +58,7 @@ export async function signOut(user: string, logout: string, close?: () => Promis
 		everything = answer === 'delete';
 	}
 	await close?.();
+	feedback.forget();
 	// the other tabs leave too, and may leave something unsent behind just now
 	others().postMessage(user);
 	await allClosed(user);

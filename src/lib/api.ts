@@ -13,10 +13,16 @@ export class Failed extends Error {
 }
 
 /** Bytes are sent as they are, everything else as JSON. Throws `Failed`. */
-export async function api<T = unknown>(method: string, url: string, body?: unknown): Promise<T> {
+export async function api<T = unknown>(
+	method: string,
+	url: string,
+	body?: unknown,
+	signal?: AbortSignal
+): Promise<T> {
 	const raw = body instanceof Uint8Array || body instanceof Blob;
 	const r = await fetch(url, {
 		method,
+		signal,
 		redirect: 'manual', // Authelia sends whoever isn't signed in to its page
 		...(method === 'GET'
 			? {}
@@ -26,7 +32,7 @@ export async function api<T = unknown>(method: string, url: string, body?: unkno
 					body: raw ? (body as BodyInit) : JSON.stringify(body ?? {})
 				})
 	}).catch(() => {
-		noteRequest(method, url, 0);
+		if (!signal?.aborted) noteRequest(method, url, 0);
 		throw new Failed('The server cannot be reached', 0);
 	});
 	if (r.type === 'opaqueredirect' || r.status === 401) throw new Failed('You are signed out', 401);

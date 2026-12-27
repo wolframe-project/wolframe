@@ -4,7 +4,7 @@
 import { untrack } from 'svelte';
 import * as Y from 'yjs';
 import { files, words, type FileEntry } from '../project.ts';
-import { note } from '../trail.ts';
+import { note, noted, noteRequest } from '../trail.ts';
 import { shortDay } from '../when.ts';
 import type {
 	Change,
@@ -132,6 +132,7 @@ export class Compiler {
 		this.#worker = w;
 		w.addEventListener('message', ({ data }: MessageEvent<Reply>) => {
 			if (w !== this.#worker) return;
+			if (data.failed) return noteRequest('GET', ...data.failed);
 			if (data.crashed) return this.#crash(data.error!);
 			const done = this.#asked.get(data.id);
 			this.#asked.delete(data.id);
@@ -444,7 +445,8 @@ export class Compiler {
 		let p = this.#dictionaries.get(name);
 		if (!p) {
 			const get = async (kind: string) => {
-				const r = await fetch(`/dictionaries/${name}.${kind}`, { redirect: 'manual' });
+				const url = `/dictionaries/${name}.${kind}`;
+				const r = noted(await fetch(url, { redirect: 'manual' }), url);
 				if (!r.ok) throw new Error(`The dictionary ${name} could not be loaded.`);
 				return r.text();
 			};

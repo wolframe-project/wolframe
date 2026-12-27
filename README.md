@@ -96,7 +96,7 @@ A team always has an admin, and can only be deleted when it has no documents lef
 The button with the speech bubble at the top of every page sends a problem, an idea or anything else to the admins. It is only there if `ADMIN_GROUP` is set.
 
 - **What is sent along** can be seen in the dialog, word for word: the page, time, version, browser and window; in a document its title, the open file and line, its state, the errors with the lines they are about, and the last technical errors in this tab. Nothing else of the text.
-- **A copy of the document** goes along only if it is ticked, up to 50 MB. It is highly recommended: without it a problem often can't be found again. A picture can be pasted, dropped or chosen.
+- **A copy of the document**, with the own packages it uses, goes along only if it is ticked, up to 50 MB. It is highly recommended: without it a problem often can't be found again. A picture can be pasted, dropped or chosen.
 - **Admins** find it under "Feedback" in the ⋯ menu, where a red dot says that there is something new. They can tick it off, delete it, download the copy (written to the server's log), or take everything as text for an issue. Nothing leaves the server, and nobody gets a mail.
 - **Picture and copy are deleted** 30 days after a message was ticked off; the backups of the 14 nights after that can still bring them back. The text stays until an admin deletes it. Ten messages an hour are taken from one person.
 

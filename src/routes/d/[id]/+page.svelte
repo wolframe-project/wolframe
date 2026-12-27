@@ -147,25 +147,40 @@
 
 	let help = $state(false);
 	let touring = $state(false);
+	/** Where the focus was before: the text, a cell of a table, a field. */
+	let from: Element | null = null;
 	function toggleHelp() {
+		if (!help) from = document.activeElement;
 		help = !help;
-		if (!help) ws?.view?.focus();
+		// (whoever writes beside it goes on there)
+		const at = document.activeElement;
+		if (!help && (!at || at === document.body || at.closest('[data-help-panel]'))) goBack();
+	}
+	function goBack() {
+		if (from instanceof HTMLElement && from.isConnected && from !== document.body) from.focus();
+		else ws?.view?.focus();
 	}
 	function tour(yes = true) {
+		if (!help)
+			from = document.activeElement?.closest('[data-offer]') ? null : document.activeElement;
 		remember({ toured: true });
 		help = false;
 		touring = yes;
+		if (!yes) goBack();
 	}
+	/** A button for the mouse that leaves the focus where somebody writes. */
+	const calmly = (e: MouseEvent) => e.preventDefault();
 	$effect(() => {
 		const w = ws;
 		if (!w) return;
 		return hereIs({
 			place: () => editorPlace(w),
 			copy: async () => {
-				const { bytes, missing } = await w.zip(true);
+				const { bytes, missing, packages } = await w.zip(true);
 				const mb = (bytes.length / 2 ** 20).toFixed(1);
 				const size = mb === '0.0' ? `${Math.ceil(bytes.length / 1024)} KB` : `${mb} MB`;
-				const says = `All ${count(w.files.length, 'file')} of the document, ${size}`;
+				const with_ = packages.length ? ` and the packages it uses (${packages.join(', ')})` : '';
+				const says = `All ${count(w.files.length, 'file')} of the document${with_}, ${size}`;
 				return { bytes, says: missing.length ? `${says}, without ${missing.join(', ')}` : says };
 			}
 		});
@@ -212,7 +227,8 @@
 		const free = !document.querySelector('[role=dialog], [role=alertdialog]');
 		if (ws && free && e.key === 'F1' && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
 			e.preventDefault(); // the browser would open its own help
-			return toggleHelp();
+			if (!e.repeat && !document.querySelector('[role=menu]')) toggleHelp();
+			return;
 		}
 		if (!ws || !only || e.altKey || !free) return;
 		const letter = e.key.toLowerCase();
@@ -274,7 +290,7 @@
 						{@render side()}
 					</div>
 				{/if}
-				<main class="flex min-w-0 flex-1 flex-col" data-tour={files ? 'source' : 'source files'}>
+				<main class="flex min-w-0 flex-1 flex-col" data-tour="source">
 					<Tabs {ws} list={files || drawer} {toggle} />
 					<div class="relative min-h-0 flex-1">
 						<Editor {ws} />
@@ -301,6 +317,7 @@
 				{:else if !prefs.toured && ws.compiler && ws.sync.ready}
 					<div
 						role="note"
+						data-offer
 						class="absolute -top-1.5 right-13 z-16 w-71.5 rounded-xl bg-popover px-3.5 pt-3.25 pb-2.75 text-[13px] leading-normal shadow-[0_10px_30px_rgb(0_0_0/0.16)] ring-1 ring-border"
 					>
 						<b class="font-semibold">New here?</b>
@@ -309,10 +326,17 @@
 							too.
 						</p>
 						<div class="flex justify-end gap-1.5">
-							<Button variant="ghost" class="h-7.5 text-[13px]" onclick={() => tour(false)}>
+							<Button
+								variant="ghost"
+								class="h-7.5 text-[13px]"
+								onmousedown={calmly}
+								onclick={() => tour(false)}
+							>
 								No thanks
 							</Button>
-							<Button class="h-7.5 text-[13px]" onclick={() => tour()}>Show me around</Button>
+							<Button class="h-7.5 text-[13px]" onmousedown={calmly} onclick={() => tour()}>
+								Show me around
+							</Button>
 						</div>
 					</div>
 				{/if}
@@ -321,11 +345,9 @@
 		<Sources {ws} />
 		{#if touring}
 			<Tour
-				readOnly={ws.readOnly}
-				close={() => {
-					touring = false;
-					ws?.view?.focus();
-				}}
+				role={ws.readOnly ? 'read' : ws.sync.role === 'owner' ? 'owner' : 'write'}
+				close={() => (touring = false)}
+				back={goBack}
 			/>
 		{/if}
 	{/key}

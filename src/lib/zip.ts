@@ -32,8 +32,10 @@ function name(bytes: Uint8Array): string {
 
 class Refused extends Error {}
 
-/** The files of an archive. Throws an `Error` whose message says why it can't be taken. */
-export function unzip(bytes: Uint8Array): Packed[] {
+/** The files of an archive. Throws an `Error` whose message says why it can't be taken. With `only`
+ *  it may hold just these files, each once and at most so large. */
+export function unzip(bytes: Uint8Array, only?: Record<string, number>): Packed[] {
+	const names = new Set<string>();
 	const wanted = (n: string) =>
 		!/(^|[\\/])(__MACOSX([\\/]|$)|\.DS_Store$)/.test(n) && !/[\\/]$/.test(n);
 	let [count, size] = [0, 0];
@@ -43,8 +45,12 @@ export function unzip(bytes: Uint8Array): Packed[] {
 		unzipSync(bytes, {
 			filter: (f) => {
 				if (wanted(f.name)) {
+					const large = Math.max(f.originalSize, f.compression ? 0 : f.size);
+					if (only && (!(large <= only[f.name]) || names.has(f.name)))
+						throw new Refused('The ZIP has something in it that doesn’t belong there.');
+					names.add(f.name);
 					count++;
-					size += Math.max(f.originalSize, f.compression ? 0 : f.size);
+					size += large;
 				}
 				return false;
 			}

@@ -35,10 +35,16 @@ function kept(): Partial<typeof standard> {
 
 export const prefs = $state({ ...standard, ...kept() });
 
+// one answer to the offer is enough, however many tabs are open
+globalThis.window?.addEventListener('storage', (e: StorageEvent) => {
+	if (e.key === KEY && kept().toured) prefs.toured = true;
+});
+
 export function remember(change: Partial<typeof standard>) {
 	Object.assign(prefs, change);
 	try {
-		localStorage.setItem(KEY, JSON.stringify(prefs));
+		// (another tab may have changed something else)
+		localStorage.setItem(KEY, JSON.stringify({ ...standard, ...kept(), ...change }));
 	} catch {
 		// not allowed to keep anything: it holds until the tab is closed
 	}

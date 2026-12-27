@@ -51,6 +51,7 @@
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions (Escape, wherever the focus is in it) -->
 <aside
 	aria-label="Help"
+	data-help-panel
 	class={[
 		'absolute inset-y-0 right-0 z-14 flex flex-col bg-background text-[13px]',
 		narrow ? 'w-full' : 'w-98 border-l shadow-[-10px_0_30px_rgb(0_0_0/0.1)]'

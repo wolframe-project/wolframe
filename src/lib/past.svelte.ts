@@ -10,6 +10,7 @@ import type { DocInfo } from './server/docs.ts';
 import type { Changed, Version } from './server/history.ts';
 import { holdOpen } from './signout.ts';
 import { openDoc, type Sync } from './sync.ts';
+import { noted } from './trail.ts';
 
 export type Shown = Omit<Changed, 'kind'> & {
 	kind: Changed['kind'] | 'same';
@@ -125,9 +126,8 @@ export class Past {
 	async #fetch(seq: number) {
 		const doc = new Y.Doc();
 		if (!seq) return doc;
-		const r = await fetch(`/api/doc/${this.id}/history/${seq}`, { redirect: 'manual' }).catch(
-			() => null
-		);
+		const url = `/api/doc/${this.id}/history/${seq}`;
+		const r = noted(await fetch(url, { redirect: 'manual' }).catch(() => null), url);
 		if (!r) throw new Failed('The server cannot be reached', 0);
 		if (r.type === 'opaqueredirect' || r.status === 401)
 			throw new Failed('You are signed out', 401);
@@ -167,7 +167,8 @@ export class Past {
 	}
 
 	blob = async (hash: string): Promise<Uint8Array | null> => {
-		const r = await fetch(`/api/doc/${this.id}/blob/${hash}`, { redirect: 'manual' });
+		const url = `/api/doc/${this.id}/blob/${hash}`;
+		const r = noted(await fetch(url, { redirect: 'manual' }), url);
 		return r.ok ? new Uint8Array(await r.arrayBuffer()) : null;
 	};
 	/** Opens a place in a file; paths start with "/". Those in packages can't be opened from here. */

@@ -89,7 +89,8 @@
 			await look(after);
 		});
 	async function remove(r: Whole) {
-		const what = 'Text, picture and copy are gone for good. The sender is not told.';
+		const what =
+			'With its picture and copy. Only the backups of the last 14 nights still have it. The sender is not told.';
 		if (!(await confirmAction('Delete this message?', what))) return;
 		await attempt(async () => {
 			const after = next(r.id);

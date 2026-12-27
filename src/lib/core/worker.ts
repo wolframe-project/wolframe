@@ -12,6 +12,7 @@ Object.assign(globalThis, {
 	/** Called by the core, which can't wait for a promise. */
 	wolframeFetch(url: string) {
 		const x = new XMLHttpRequest();
+		let status = 0;
 		const own = /^\/packages\/(?!preview\/)(.+)-(.+)\.tar\.gz$/.exec(url);
 		const spec = own && `@${own[1]}:${own[2]}`;
 		if (spec) {
@@ -22,6 +23,7 @@ Object.assign(globalThis, {
 			x.open('GET', own && importer ? `${url}?doc=${importer}` : url, false);
 			x.responseType = 'arraybuffer';
 			x.send();
+			status = x.status;
 			if (x.status === 200) {
 				const state = x.getResponseHeader('x-working-copy');
 				if (spec && state) live.set(spec, state);
@@ -34,6 +36,7 @@ Object.assign(globalThis, {
 			// no connection, or not signed in any more
 		}
 		missing = Date.now();
+		postMessage({ id: 0, failed: [url, status] } satisfies Reply);
 	}
 });
 
@@ -102,7 +105,14 @@ const ops = {
 	fromCursor: (path: string, pos: number) => core.jumpFromCursor(path, pos)
 };
 export type Ops = typeof ops;
-export type Reply = { id: number; value?: unknown; error?: string; crashed?: boolean };
+export type Reply = {
+	id: number;
+	value?: unknown;
+	error?: string;
+	crashed?: boolean;
+	/** No answer to anything (`id` 0): a request that failed, with its status. */
+	failed?: [url: string, status: number];
+};
 
 let queue: Promise<void> = Promise.resolve();
 onmessage = ({ data: { id, op, args } }) => {

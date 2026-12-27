@@ -16,7 +16,6 @@ import {
 	type Report,
 	type Whole
 } from '#lib/report.ts';
-import { unzip } from '#lib/zip.ts';
 import { access } from './access.ts';
 import { db, now, writeBlob } from './db.ts';
 
@@ -66,7 +65,7 @@ export function take(user: string, bytes: Uint8Array): string {
 	let parts: ReturnType<typeof unpack>;
 	let report: Partial<Report>;
 	try {
-		parts = unpack(unzip(bytes));
+		parts = unpack(bytes);
 		report = JSON.parse(new TextDecoder().decode(parts.report!)) ?? {};
 	} catch {
 		error(400, 'Not a report');

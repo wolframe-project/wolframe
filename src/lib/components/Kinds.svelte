@@ -8,6 +8,7 @@
 		value,
 		choose,
 		wide = false,
+		disabled = false,
 		more
 	}: {
 		label: string;
@@ -15,6 +16,7 @@
 		value: T;
 		choose: (v: T) => void;
 		wide?: boolean;
+		disabled?: boolean;
 		more?: Snippet<[T]>;
 	} = $props();
 </script>
@@ -28,6 +30,7 @@
 		<button
 			type="button"
 			aria-pressed={v === value}
+			{disabled}
 			class={[
 				'flex h-7 items-center justify-center gap-1.75 rounded-[7px] px-3.5 font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-[0_1px_2px_rgb(0_0_0/0.12)]',
 				wide && 'flex-1'

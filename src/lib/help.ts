@@ -8,6 +8,8 @@ export type Entry = {
 	title: string;
 	/** What it does and how; `…` is code. */
 	text: string;
+	/** Instead of it for who can only read. */
+	read?: string;
 	/** As in `keyText()`: "Mod" is Cmd on a Mac, Ctrl elsewhere. */
 	keys?: string[];
 	/** Only of use to who can write. */
@@ -124,6 +126,7 @@ export const HELP: Entry[] = [
 		group: 'Writing',
 		title: 'Finding in this file',
 		text: 'And replacing. Regular expressions and matching upper and lower case can be switched on.',
+		read: 'Regular expressions and matching upper and lower case can be switched on.',
 		keys: ['Mod+F'],
 		also: 'search'
 	},
@@ -189,6 +192,7 @@ export const HELP: Entry[] = [
 		group: 'Long documents',
 		title: 'Finding in all files',
 		text: 'And replacing: one undo takes all of it back.',
+		read: 'Every line with it, whichever file it is in. A click goes there.',
 		keys: ['Mod+Shift+F'],
 		also: 'search everywhere'
 	},
@@ -211,7 +215,7 @@ export const HELP: Entry[] = [
 	{
 		group: 'Together, and earlier versions',
 		title: 'Writing together',
-		text: '“Share…” adds people by the name they sign in with. You see their cursors, and a dot at the file they are in.',
+		text: '“Share…” shows who has the document. Its owner, or an admin of its team, adds people there by the name they sign in with. You see their cursors, and a dot at the file they are in.',
 		also: 'collaborate team people'
 	},
 	{
@@ -251,7 +255,9 @@ export const HELP: Entry[] = [
 
 /** What fits, best first; all of it in its order without a query. */
 export function search(query: string, readOnly: boolean, of = HELP): Found<Entry>[] {
-	const all = of.filter((e) => !readOnly || !e.write);
+	const all = of
+		.filter((e) => !readOnly || !e.write)
+		.map((e) => (readOnly && e.read ? { ...e, text: e.read } : e));
 	if (!query.trim()) return all.map((item) => ({ item, marks: [] }));
 	const forms = (k: string) => [keyText(k, true), keyText(k, false), k.replace('Mod', 'Cmd')];
 	const keys = (e: Entry) => (e.keys ?? []).flatMap(forms).join(' ');

@@ -6,13 +6,6 @@ import { MAX_COPY, pack, type Context, type Kind } from './report.ts';
 import { trail } from './trail.ts';
 
 const DRAFT = 'wolframe:feedback';
-const draft = (): { kind?: Kind; text?: string } => {
-	try {
-		return JSON.parse(sessionStorage.getItem(DRAFT) ?? '{}');
-	} catch {
-		return {};
-	}
-};
 
 let site: Site | null = null;
 /** A page says what it is; for an effect, which gets the way back. */
@@ -25,9 +18,10 @@ export function hereIs(s: Site) {
 
 class Feedback {
 	open = $state(false);
-	/** What was written survives closing and reloading. */
-	kind = $state<Kind>(draft().kind ?? 'Problem');
-	text = $state(draft().text ?? '');
+	/** What was written survives closing and reloading, but isn't there for the next person. */
+	kind = $state<Kind>('Problem');
+	text = $state('');
+	#user = '';
 	picture = $state.raw<Uint8Array<ArrayBuffer> | null>(null);
 	/** As it was when the dialog was opened: what it shows is what is sent. */
 	context = $state.raw<Context>({ rows: [], faults: [], trail: [] });
@@ -44,6 +38,7 @@ class Feedback {
 	#site: Site | null = null;
 	/** Which copy is wanted: an older one that arrives late is not. */
 	#asked = 0;
+	#stop: AbortController | null = null;
 
 	show = () => {
 		if (this.open) return;
@@ -68,10 +63,27 @@ class Feedback {
 		void this.tick(same && this.canCopy && this.ticked);
 		this.open = true;
 	};
+	/** Who writes here: only their own draft comes back. */
+	belongsTo(user: string) {
+		this.#user = user;
+		try {
+			const kept = JSON.parse(sessionStorage.getItem(DRAFT) ?? '{}');
+			if (kept.user === user) [this.kind, this.text] = [kept.kind, kept.text];
+			else sessionStorage.removeItem(DRAFT);
+		} catch {
+			// nothing there
+		}
+	}
+	/** Signed out. */
+	forget() {
+		[this.kind, this.text, this.picture] = ['Problem', '', null];
+		this.keep();
+	}
 	keep() {
 		try {
 			const { kind, text } = this;
-			sessionStorage.setItem(DRAFT, JSON.stringify({ kind, text }));
+			if (!text) return sessionStorage.removeItem(DRAFT);
+			sessionStorage.setItem(DRAFT, JSON.stringify({ user: this.#user, kind, text }));
 		} catch {
 			// not allowed to keep anything: it stays as long as the tab does
 		}
@@ -79,6 +91,7 @@ class Feedback {
 
 	async tick(on: boolean) {
 		const n = ++this.#asked;
+		this.failed = '';
 		[this.ticked, this.copy, this.tooBig, this.copying] = [on, null, false, on];
 		if (!on) return;
 		try {
@@ -99,27 +112,34 @@ class Feedback {
 		return copy ? { ...context, rows: [...context.rows, ['Copy', copy.says]] } : context;
 	}
 
+	/** Closes it; what is on its way is stopped, and stays as a draft. */
+	cancel() {
+		this.#stop?.abort();
+		this.open = false;
+	}
 	/** True: it has arrived. */
 	async send(): Promise<boolean> {
 		if (this.sending || this.copying || !this.text.trim()) return false;
 		this.sending = true;
 		this.failed = '';
 		const { kind, text, doc, along, picture, copy } = this;
+		const stop = (this.#stop = new AbortController());
 		try {
 			await api(
 				'POST',
 				'/api/feedback',
-				pack({ kind, text, doc, context: along }, picture, copy?.bytes)
+				pack({ kind, text, doc, context: along }, picture, copy?.bytes),
+				stop.signal
 			);
 		} catch (e) {
-			this.failed = (e as Error).message;
+			if (!stop.signal.aborted) this.failed = (e as Error).message;
 			return false;
 		} finally {
 			this.sending = false;
 		}
 		this.open = false;
-		[this.kind, this.text, this.picture, this.doc] = ['Problem', '', null, undefined];
-		this.keep();
+		this.doc = undefined;
+		this.forget();
 		void this.tick(false);
 		return true;
 	}

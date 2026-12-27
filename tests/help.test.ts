@@ -39,6 +39,8 @@ describe('help', () => {
 		expect(titles('', true)).toContain('Quick open');
 		expect(titles('', true)).not.toContain('Bold and italic');
 		expect(titles('bold', true)).toEqual([]);
+		const said = search('', true).map((f) => f.item.text);
+		expect(said.filter((t) => /replac/i.test(t))).toEqual([]);
 	});
 	test('keys as they are called', () => {
 		const both = (k: string) => [keyText(k, true), keyText(k, false)];
@@ -104,6 +106,11 @@ describe('what is sent along', () => {
 				.slice(-2)
 				.map((t) => t.slice(10))
 		).toEqual(['GET /api/search 502', 'POST /api/doc/x/updates no answer']);
+		// tried again and again: one line, and the others stay
+		for (let i = 0; i < 30; i++) noteRequest('GET', '/api/doc/x/state?sv=abc', 0);
+		expect(trail()).toHaveLength(10);
+		expect(trail().at(-1)).toEndWith('GET /api/doc/x/state no answer (30 times)');
+		expect(trail().at(-2)).toEndWith('POST /api/doc/x/updates no answer');
 		note('x'.repeat(5000));
 		expect(trail().at(-1)!.length).toBeLessThan(320);
 	});

@@ -1,6 +1,6 @@
 // What somebody sends with the feedback button: what the dialog shows is exactly what is sent, for
 // browser and server.
-import { zip, type Packed } from './zip.ts';
+import { unzip, zip, type Packed } from './zip.ts';
 
 export const KINDS = ['Problem', 'Idea', 'Other'] as const;
 export type Kind = (typeof KINDS)[number];
@@ -50,6 +50,8 @@ export type Received = {
 export type Whole = Received & { context: Context };
 
 const NAMES = { report: 'report.json', picture: 'picture', copy: 'copy.zip' };
+/** Letters can need several bytes, and what JSON escapes six. */
+const LIMITS = { [NAMES.report]: MB, [NAMES.picture]: MAX_PICTURE, [NAMES.copy]: MAX_COPY };
 
 /** All of it in one piece: it arrives as a whole or not at all. */
 export function pack(report: Report, picture?: Uint8Array | null, copy?: Uint8Array | null) {
@@ -60,7 +62,9 @@ export function pack(report: Report, picture?: Uint8Array | null, copy?: Uint8Ar
 	if (copy) all.push({ path: NAMES.copy, bytes: copy });
 	return zip(all, 0) as Uint8Array<ArrayBuffer>;
 }
-export function unpack(all: Packed[]) {
+/** Nothing is unpacked if it isn't what `pack()` makes: a small ZIP can hold a lot. */
+export function unpack(bytes: Uint8Array) {
+	const all = unzip(bytes, LIMITS);
 	const of = (name: string) => all.find((f) => f.path === name)?.bytes ?? null;
 	return { report: of(NAMES.report), picture: of(NAMES.picture), copy: of(NAMES.copy) };
 }

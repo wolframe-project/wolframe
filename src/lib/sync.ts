@@ -6,6 +6,7 @@ import { clearDocument, IndexeddbPersistence } from 'y-indexeddb';
 import * as Y from 'yjs';
 import { Here } from './here.ts';
 import type { Tab } from './server/here.ts';
+import { noted, noteRequest } from './trail.ts';
 
 export type Status = 'saved' | 'saving' | 'offline' | 'signin' | 'refused';
 type Net = {
@@ -394,8 +395,10 @@ export class Sync {
 				...init
 			});
 		} catch {
+			noteRequest(init.method ?? 'GET', `/api/doc/${this.id}/${path}`, 0);
 			throw new Trouble('offline');
 		}
+		noted(r, `/api/doc/${this.id}/${path}`, init.method);
 		if (r.type === 'opaqueredirect' || (r.status >= 300 && r.status < 400) || r.status === 401)
 			throw new Trouble('signin');
 		if (r.status === 403 || r.status === 404)

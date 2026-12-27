@@ -244,7 +244,11 @@ await run([
 			// too large for a copy: it says so, and goes without
 			await page.evaluate(() => {
 				const ws = (document.querySelector('[data-workspace]') as any).workspace;
-				ws.zip = async () => ({ bytes: new Uint8Array(50 * 2 ** 20 + 1), missing: [] });
+				ws.zip = async () => ({
+					bytes: new Uint8Array(50 * 2 ** 20 + 1),
+					missing: [],
+					packages: []
+				});
 			});
 			await page.getByRole('checkbox').click();
 			await page.getByText('it is larger than 50 MB').waitFor();
@@ -433,18 +437,21 @@ await run([
 			await page.getByText('6 of 7').waitFor();
 			await page.keyboard.press('Escape');
 			await page.getByRole('dialog').waitFor({ state: 'detached' });
-			equal(await source(page), '= Two');
+			// the focus is where it was before
+			await page.keyboard.type('!');
+			equal(await source(page), '= Two!');
 			await settled(page);
 			await page.reload();
 			await settled(page);
 			equal(await offer(page).count(), 0);
 
-			// a narrow window has no list of files and no outline
+			// a narrow window has no list of files and no outline: neither is spoken of
 			await page.setViewportSize({ width: 900, height: 700 });
 			await button(page, 'Help').click();
 			await page.getByRole('button', { name: /^Show me around/ }).click();
-			for (let i = 1; i <= 6; i++) {
-				await page.getByText(`${i} of 6`).waitFor();
+			equal(await title(), 'Here you write');
+			for (let i = 1; i <= 5; i++) {
+				await page.getByText(`${i} of 5`).waitFor();
 				const card = (await page.getByRole('dialog').boundingBox())!;
 				ok(card.x >= 0 && card.x + card.width <= 900, `${i}: ${JSON.stringify(card)}`);
 				await page.keyboard.press('Enter');
@@ -458,7 +465,9 @@ await run([
 			await page.setViewportSize({ width: 1440, height: 900 });
 			await page.goto(`${app.urlOf(reader)}/d/${id}`);
 			await offer(page).waitFor();
+			await page.locator('.cm-content').click();
 			await button(page, 'No thanks').click();
+			ok(await page.evaluate(() => !!document.activeElement?.closest('.cm-editor')));
 			await offer(page).waitFor({ state: 'detached' });
 			await button(page, 'Help').click();
 			equal(await help(page).getByText('Bold and italic').count(), 0);
@@ -466,6 +475,153 @@ await run([
 			await page.getByRole('button', { name: /^Show me around/ }).click();
 			await button(page, 'Next').click();
 			await page.getByText('What the pages are made of').waitFor();
+		}
+	],
+	[
+		'sending: nothing can be added or lost meanwhile, and Cancel stops it',
+		async (page, app) => {
+			await page.goto(app.urlOf(person(page, 'ben')));
+			await button(page, 'New').waitFor();
+			let go = () => {};
+			let asked = 0;
+			await page.route('**/api/feedback', async (r) => {
+				asked++;
+				await new Promise<void>((ok) => (go = ok));
+				await r.fulfill({ status: 502, body: '{}' }).catch(() => {});
+			});
+			const sending = page.getByRole('button', { name: 'Sending…' });
+			await button(page, 'Send feedback').click();
+			await message(page).fill('first');
+			await button(page, 'Send').click();
+			await sending.waitFor();
+			await message(page).focus();
+			await page.keyboard.type(' second');
+			equal(await message(page).inputValue(), 'first');
+			equal(await button(page, 'Idea').isDisabled(), true);
+			equal(await button(page, 'Add a picture…').isDisabled(), true);
+			await sending.click({ force: true });
+			await page.keyboard.press('Escape'); // not by mistake
+			equal(await dialog(page).count(), 1);
+			go();
+			await page.getByRole('alert').waitFor();
+			equal(asked, 1);
+			await button(page, 'Try again').click();
+			await sending.waitFor();
+			await button(page, 'Cancel').click();
+			await dialog(page).waitFor({ state: 'detached' });
+			go();
+			await page.unroute('**/api/feedback');
+			await button(page, 'Send feedback').click();
+			equal(await message(page).inputValue(), 'first');
+			equal(await says(page, 'Thank you').count(), 0);
+
+			// cells copied from a spreadsheet are text and a picture of it
+			const taken = await message(page).evaluate(
+				(field, bytes) => {
+					const data = new DataTransfer();
+					data.setData('text/plain', 'a cell');
+					data.items.add(new File([new Uint8Array(bytes)], 'x.png', { type: 'image/png' }));
+					const e = new Event('paste', { bubbles: true, cancelable: true });
+					Object.defineProperty(e, 'clipboardData', { value: data });
+					field.dispatchEvent(e);
+					return e.defaultPrevented;
+				},
+				[...PNG]
+			);
+			equal(taken, false);
+
+			// the next one to sign in here doesn't see it
+			await page.route('http://auth.test/**', (r) =>
+				r.fulfill({ body: 'bye', contentType: 'text/html' })
+			);
+			await page.keyboard.press('Escape');
+			await page.getByRole('button', { name: 'More' }).click();
+			await page.getByRole('menuitem', { name: /^Sign out/ }).click();
+			await page.getByText('bye').waitFor();
+			await page.goto(app.urlOf(person(page, 'ben')));
+			await button(page, 'Send feedback').click();
+			equal(await message(page).inputValue(), '');
+		}
+	],
+	[
+		'the copy names the packages in it; a copy that fails, failed requests',
+		async (page, app) => {
+			const [owner, user] = [person(page, 'pia'), person(page, 'max')];
+			await editor(page, app, owner, {
+				'typst.toml': '[package]\nname = "sheet"\nversion = "0.1.0"\nentrypoint = "lib.typ"\n',
+				'lib.typ': '#let x = 1'
+			});
+			const pack = page.url().split('/').at(-1);
+			await app.server.as(user)('/api/doc');
+			await app.server.as(owner)(`/api/doc/${pack}/member/${user}`, json('PUT', { role: 'read' }));
+			const spec = `@${owner}/sheet:0.1.0`;
+			await editor(page, app, user, { 'main.typ': `#import "${spec}": x\n#x` });
+			await page.evaluate(() => {
+				const ws = (document.querySelector('[data-workspace]') as any).workspace;
+				const zip = ws.zip.bind(ws);
+				let first = true;
+				ws.zip = async (all: boolean) => {
+					if (!first) return zip(all);
+					first = false;
+					throw new Error('no picture');
+				};
+			});
+			await page.route('**/packages/preview/**', (r) => r.fulfill({ status: 502, body: '' }));
+			await page.locator('.cm-content').click();
+			await page.keyboard.press(`${mod}+End`);
+			await page.keyboard.type('\n#import "@preview/nothing:1.0.0"');
+			await page
+				.getByText(/preview\/nothing/)
+				.nth(1)
+				.waitFor();
+			await settled(page);
+			await button(page, 'Send feedback').click();
+			await page.getByRole('checkbox').click();
+			await page.getByRole('alert').getByText("The copy can't be made: no picture").waitFor();
+			equal(await page.getByRole('checkbox').isChecked(), false);
+			await button(page, 'What is sent along').click();
+			await page.getByRole('checkbox').click();
+			await page.locator('dt', { hasText: 'Copy' }).waitFor();
+			equal(await page.getByRole('alert').count(), 0);
+			const { rows, all } = await along(page);
+			match(
+				rows.Copy,
+				new RegExp(`^All 1 file of the document and the packages it uses \\(${spec}\\)`)
+			);
+			ok(/GET \/packages\/preview\/nothing-1\.0\.0\.tar\.gz 502/.test(all), all);
+		}
+	],
+	[
+		'help: F1 twice leaves everybody where they were, also in a table',
+		async (page, app) => {
+			const text = '#table(columns: 2, [a], [b], [c], [d])\nend';
+			await editor(page, app, person(page, 'kai'), { 'main.typ': text });
+			await page.locator('.cm-content').click();
+			await page.keyboard.press(`${mod}+Home`);
+			await page.keyboard.press('ArrowRight');
+			await page.evaluate(() =>
+				(document.querySelector('[data-workspace]') as any).workspace.editTable(10)
+			);
+			await page.getByLabel('Cells of the table').waitFor();
+			await page.waitForFunction(() => document.activeElement?.tagName === 'TEXTAREA');
+			await page.keyboard.press('F1');
+			await help(page).waitFor();
+			await page.keyboard.press('F1');
+			await page.waitForFunction(() => document.activeElement?.tagName === 'TEXTAREA');
+			await page.keyboard.press('Escape');
+			await page.getByLabel('Cells of the table').waitFor({ state: 'detached' });
+			equal(await source(page), text);
+			// not under a menu, and once however long it is held
+			await page.locator('[data-tour=more]').click();
+			await page.getByRole('menu').waitFor();
+			await page.keyboard.press('F1');
+			equal(await help(page).count(), 0);
+			await page.keyboard.press('Escape');
+			await page.getByRole('menu').waitFor({ state: 'detached' });
+			await page.keyboard.down('F1');
+			await page.keyboard.down('F1');
+			await page.keyboard.up('F1');
+			equal(await help(page).count(), 1);
 		}
 	]
 ]);

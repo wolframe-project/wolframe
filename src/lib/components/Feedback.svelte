@@ -20,6 +20,8 @@
 		Other: 'What do you want to say?'
 	};
 	let details = $state(false);
+	/** Where the focus was before. */
+	let from: HTMLElement | null = null;
 	let input = $state<HTMLInputElement>();
 	let field = $state<HTMLTextAreaElement>();
 
@@ -31,11 +33,11 @@
 		return () => void (url && URL.revokeObjectURL(url));
 	});
 	async function take(file: File | undefined) {
-		if (!file) return;
+		if (!file || f.sending) return;
 		if (file.size > MAX_PICTURE) return void toast('The picture is larger than 10 MB');
 		const bytes = new Uint8Array(await file.arrayBuffer());
 		if (!pictureType(bytes)) return void toast('Only PNG, JPEG and WebP pictures can be sent');
-		f.picture = bytes;
+		if (!f.sending) f.picture = bytes;
 	}
 	const send = async () => {
 		if (await f.send()) toast('Thank you, the admins can see it now');
@@ -43,7 +45,23 @@
 	const hasFiles = (e: DragEvent) => e.dataTransfer?.types.includes('Files');
 </script>
 
-<Dialog.Root bind:open={() => f.open, (o) => (f.open = o)}>
+<!-- also beside the dialog: the pages behind take files, too, or the browser would show it -->
+<svelte:window
+	ondragovercapture={(e) => {
+		if (!f.open || !hasFiles(e)) return;
+		e.preventDefault();
+		e.stopPropagation();
+	}}
+	ondropcapture={(e) => {
+		if (!f.open || !hasFiles(e)) return;
+		e.preventDefault();
+		e.stopPropagation();
+		void take(e.dataTransfer!.files[0]);
+	}}
+/>
+
+<!-- (Escape doesn't stop what is being sent: that has to be meant) -->
+<Dialog.Root bind:open={() => f.open, (o) => f.sending || (f.open = o)}>
 	<Dialog.Content
 		showCloseButton={false}
 		aria-describedby={undefined}
@@ -51,24 +69,21 @@
 		onOpenAutoFocus={(e) => {
 			e.preventDefault();
 			details = false;
+			from = document.activeElement as HTMLElement | null;
 			field?.focus();
+		}}
+		onCloseAutoFocus={(e) => {
+			e.preventDefault();
+			// (from quick open there was nothing with the focus)
+			const back = from?.isConnected && from !== document.body ? from : null;
+			(back ?? document.querySelector<HTMLElement>('.cm-content'))?.focus();
 		}}
 		onpaste={(e: ClipboardEvent) => {
 			const file = [...(e.clipboardData?.files ?? [])].find((x) => x.type.startsWith('image/'));
-			if (!file) return;
+			// with text it was copied from Word or a spreadsheet, and is a picture of that
+			if (!file || e.clipboardData!.getData('text/plain').trim()) return;
 			e.preventDefault();
 			void take(file);
-		}}
-		ondragover={(e: DragEvent) => {
-			if (!hasFiles(e)) return;
-			e.preventDefault();
-			e.stopPropagation(); // the pages behind also take files
-		}}
-		ondrop={(e: DragEvent) => {
-			if (!hasFiles(e)) return;
-			e.preventDefault();
-			e.stopPropagation();
-			void take(e.dataTransfer!.files[0]);
 		}}
 	>
 		<Dialog.Title class="mb-3.5 text-[15px] leading-5 font-semibold">Send feedback</Dialog.Title>
@@ -76,6 +91,7 @@
 			label="Kind"
 			all={KINDS}
 			value={f.kind}
+			disabled={f.sending}
 			choose={(k) => {
 				f.kind = k;
 				f.keep();
@@ -91,6 +107,7 @@
 			aria-label="Your message"
 			placeholder={ASKS[f.kind]}
 			maxlength={MAX_TEXT}
+			readonly={f.sending}
 			class="mt-3 block h-33 w-full resize-none rounded-[9px] border border-line2 bg-background px-3 py-2.5 leading-[1.55] outline-none placeholder:text-muted-foreground focus:border-ring focus:ring-2 focus:ring-ring/45"
 		></textarea>
 		<div class="mt-2 flex min-h-8 items-center gap-2.5 text-muted-foreground">
@@ -103,6 +120,7 @@
 						class="absolute top-1 right-1 grid size-5.5 place-items-center rounded-md bg-popover text-foreground ring-1 ring-border outline-none focus-visible:ring-2 focus-visible:ring-ring"
 						title="Remove the picture"
 						aria-label="Remove the picture"
+						disabled={f.sending}
 						onclick={() => (f.picture = null)}
 					>
 						<X class="size-3.25" />
@@ -113,6 +131,7 @@
 					variant="outline"
 					size="sm"
 					class="h-7.5 text-[13px] text-foreground"
+					disabled={f.sending}
 					onclick={() => input?.click()}
 				>
 					<ImageIcon />Add a picture…
@@ -196,8 +215,14 @@
 			{#if f.failed === 'You are signed out'}
 				<Button variant="outline" class="mr-auto" onclick={signIn}>Sign in</Button>
 			{/if}
-			<Button variant="ghost" onclick={() => (f.open = false)}>Cancel</Button>
-			<Button disabled={!f.text.trim() || f.sending || f.copying} onclick={send}>
+			<Button variant="ghost" onclick={() => f.cancel()}>Cancel</Button>
+			<!-- (a button that is switched off loses the focus) -->
+			<Button
+				disabled={!f.text.trim() || f.copying}
+				aria-disabled={f.sending}
+				class="aria-disabled:opacity-50"
+				onclick={send}
+			>
 				{f.sending ? 'Sending…' : f.failed ? 'Try again' : 'Send'}
 			</Button>
 		</div>
