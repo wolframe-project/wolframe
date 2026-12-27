@@ -22,7 +22,7 @@ import {
 	files as filesIn
 } from '#lib/project.ts';
 import { Refused, type User } from '../access.ts';
-import { blobPath, db, now, putBlob, writeBlob } from '../db.ts';
+import { blobPath, db, now, writeBlob } from '../db.ts';
 import { append, forget, state as stateOf } from '../docs.ts';
 import { isEdit, setName } from '../history.ts';
 import { address, type Address, ipOf, KNOWN, written } from './address.ts';
@@ -38,12 +38,11 @@ import {
 	putTree,
 	read
 } from './objects.ts';
-import { alone, git, GIT_DIR, GitError, said, tool } from './run.ts';
+import { alone, git, GIT_DIR, GitError, tool } from './run.ts';
 import {
 	addRepo,
 	dirOf,
 	dropPlace,
-	type Kept,
 	ownRepo,
 	type Place,
 	places as placesOf,
@@ -72,7 +71,6 @@ import {
 	type Live,
 	type Moved,
 	pair,
-	same,
 	within
 } from './tree.ts';
 

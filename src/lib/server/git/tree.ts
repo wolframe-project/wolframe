@@ -110,7 +110,9 @@ export function pair<T extends { id: string; path: string }>(last: Kept[], now: 
 	const used = new Set<T>();
 	for (const k of last) {
 		const f = k.id ? byId.get(k.id) : undefined;
-		if (f) out.set(k, f).size && used.add(f);
+		if (!f) continue;
+		out.set(k, f);
+		used.add(f);
 	}
 	const byPath = new Map(now.filter((f) => !used.has(f)).map((f) => [f.path, f]));
 	for (const k of last) {

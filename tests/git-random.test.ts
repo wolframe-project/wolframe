@@ -114,13 +114,12 @@ async function round(seed: number, single: boolean) {
 		else there.commit('edit', { [f]: insert(all[f], 'far') });
 	};
 	const get = async () => {
-		let choices: Record<string, Choice> = {};
 		let p = await pull(id, bo);
 		if (!p.commits.length) return;
 		for (let i = 0; !p.done; i++) {
 			if (i > 5) throw new Error('never done');
 			// both, and never what was deleted
-			choices = Object.fromEntries(
+			const choices: Record<string, Choice> = Object.fromEntries(
 				p.places.map((x) => [
 					x.key,
 					x.kind === 'deleted' ? (x.by === 'ours' ? 'theirs' : 'ours') : 'both'
