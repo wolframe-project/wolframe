@@ -122,6 +122,40 @@ describe('who may do what with a document’s repository', () => {
 		for (let i = 0; i < 11; i++) all.push(await code('own4', at, send({ url: 'nonsense' })));
 		expect(all).toEqual([...Array(10).fill(409), 429]);
 	});
+	test('a role that is taken away while something waits counts at once', async () => {
+		const doc = await make('late');
+		const at = `/api/doc/${doc}/git`;
+		const { there } = await joined('late', at);
+		sql("INSERT INTO members (doc, user, role) VALUES (?, 'late-guest', 'write')", doc);
+		git.slow(2);
+		const looks = [1, 2].map(() => job('late', `${at}/look`));
+		await Bun.sleep(200);
+		const theirs = [
+			job('late-guest', `${at}/commit`, { message: 'too late' }),
+			job('late-guest', `${at}/push`)
+		];
+		await Bun.sleep(200);
+		sql('DELETE FROM members WHERE doc = ?', doc);
+		for (const j of await Promise.all(theirs)) expect(j.failed).toBeDefined();
+		git.slow(0);
+		await Promise.all(looks);
+		expect(there.git('ls-remote', 'origin')).toBe('');
+		expect((await get<GitAnswer>('late', at)).state).toMatchObject({ ahead: 0 });
+	});
+	test('disconnecting doesn’t wait for a server that is slow', async () => {
+		const doc = await make('slow');
+		const at = `/api/doc/${doc}/git`;
+		await joined('slow', at);
+		git.slow(15);
+		const look = job('slow', `${at}/look`);
+		await Bun.sleep(300);
+		const begun = Date.now();
+		expect(await code('slow', at, send({}, 'DELETE'))).toBe(200);
+		expect(Date.now() - begun).toBeLessThan(3000);
+		git.slow(0);
+		expect((await look).failed?.message).toContain('any more');
+		expect(await get<GitAnswer>('slow', at)).toMatchObject({ state: null, pending: null });
+	});
 	test('something that takes long goes on without the browser', async () => {
 		const at = `/api/doc/${await make('own5')}/git`;
 		const { there } = await joined('own5', at);

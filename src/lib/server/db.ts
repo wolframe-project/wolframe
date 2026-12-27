@@ -135,9 +135,10 @@ db.run(`CREATE TABLE IF NOT EXISTS repos (
 	head TEXT, remote TEXT, looked TEXT, by TEXT NOT NULL, at TEXT NOT NULL,
 	CHECK ((owner IS NULL) != (doc IS NULL))
 )`);
-db.run(`CREATE TABLE IF NOT EXISTS repo_docs (
-	repo TEXT NOT NULL, doc TEXT NOT NULL, folder TEXT, there TEXT, files TEXT NOT NULL,
-	PRIMARY KEY (repo, doc)
+// what was in a commit of each document (`places`): of every one both sides may still meet in
+db.run(`CREATE TABLE IF NOT EXISTS repo_points (
+	repo TEXT NOT NULL, id TEXT NOT NULL, n INTEGER NOT NULL, places TEXT NOT NULL,
+	PRIMARY KEY (repo, id)
 )`);
 // what stands in somebody's commits
 db.run(

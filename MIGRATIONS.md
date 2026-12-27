@@ -6,7 +6,7 @@ Newest first. Each entry says what changed, whether existing data keeps working,
 
 **Only if you build the image yourself, without the repository's `Dockerfile`:** add `git` and `openssh-client` to it. Without them everything else works, and connecting says that Git isn't installed. The database is extended at the first start.
 
-- New tables `repos` (what is connected, and the last commit on both sides), `repo_docs` (what of each document was committed) and `git_people` (names in commits).
+- New tables `repos` (what is connected, and the last commit on both sides), `repo_points` (what was in the last commits of each document) and `git_people` (names in commits).
 - New folder `DATA_DIR/git`: for each connection a copy of the repository and its private key, readable only for the server. After restoring a database without this folder, Wolframe makes a new key, which has to be added to the repository again ("Show the key…"), and the first pull compares both sides afresh. Commits that weren't pushed are gone then; the documents aren't.
 - New environment variable `GIT_HOSTS`: servers in the own network that may be used. Without it only public ones.
 - **Going back to an older version** works. It doesn't remove the key of a document that is deleted for good or of a deleted team; the next newer version does so at night.

@@ -5,6 +5,7 @@ import { afterAll, beforeAll, expect, setDefaultTimeout, test } from 'bun:test';
 import * as Y from 'yjs';
 import type { Choice } from '../src/lib/git.ts';
 import { addText, files, removeFile, rename } from '../src/lib/project.ts';
+import { db } from '../src/lib/server/db.ts';
 import { append, create, filesOf, setMeta, state } from '../src/lib/server/docs.ts';
 import {
 	commit,
@@ -15,7 +16,7 @@ import {
 	status,
 	test as tested
 } from '../src/lib/server/git/repo.ts';
-import { places, repoById } from '../src/lib/server/git/store.ts';
+import { placesAt, repoById } from '../src/lib/server/git/store.ts';
 import { gitServer } from './git-server.ts';
 
 const bo = { name: 'bo', display: 'Bo' };
@@ -55,7 +56,8 @@ async function round(seed: number, single: boolean) {
 	const docs = Array.from({ length: single ? 1 : 3 }, (_, i) =>
 		create(
 			'bo',
-			`Doc ${i}`,
+			// (in some rounds all have the same title)
+			seed % 3 ? `Doc ${i}` : 'Doc',
 			(d) => {
 				for (const f of ['main.typ', 'a/b.typ', 'c.bib'])
 					addText(d, f, Array.from({ length: 6 }, () => line('start')).join('\n') + '\n');
@@ -81,7 +83,7 @@ async function round(seed: number, single: boolean) {
 	};
 	const here = () => {
 		const doc = r.of(docs);
-		if (!single && r.maybe(0.15)) return setMeta(doc, { title: `Doc ${++n}` });
+		if (!single && r.maybe(0.15)) return setMeta(doc, { title: `Doc ${r.of(['', ++n])}` });
 		const d = new Y.Doc();
 		Y.applyUpdate(d, state(doc).update);
 		const sv = Y.encodeStateVector(d);
@@ -142,7 +144,20 @@ async function round(seed: number, single: boolean) {
 			await commit(id, bo, 'some', single || r.maybe(0.4) ? undefined : [r.of(docs)]).catch(
 				nothing
 			);
-		else await push(id).catch(nothing);
+		else {
+			const row = repoById(id)!;
+			const points = db.query('SELECT repo, id, n, places FROM repo_points WHERE repo = ?').all(id);
+			await push(id).catch(nothing);
+			if (r.maybe(0.7)) continue;
+			// the server stops before it knows that it is done
+			db.run('UPDATE repos SET remote = ? WHERE id = ?', [row.remote, id]);
+			db.run('DELETE FROM repo_points WHERE repo = ?', [id]);
+			for (const p of points)
+				db.run(
+					'INSERT INTO repo_points (repo, id, n, places) VALUES (?, ?, ?, ?)',
+					Object.values(p as object)
+				);
+		}
 	}
 	await get();
 	await commit(id, bo, 'end').catch(nothing);
@@ -154,7 +169,7 @@ async function round(seed: number, single: boolean) {
 	});
 	const mine = Object.fromEntries(
 		docs.flatMap((d) => {
-			const { folder } = places(id).find((p) => p.doc === d)!;
+			const { folder } = placesAt(id, repoById(id)!.head)!.find((p) => p.doc === d)!;
 			return filesOf(d).map((f) => [folder ? `${folder}/${f.path}` : f.path, f.text!.toString()]);
 		})
 	);
@@ -170,6 +185,6 @@ async function round(seed: number, single: boolean) {
 }
 
 const from = Number(process.env.SEED ?? 1);
-const rounds = process.env.SEED ? 1 : Number(process.env.ROUNDS ?? 6);
+const rounds = Number(process.env.ROUNDS ?? (process.env.SEED ? 1 : 6));
 for (let i = from; i < from + rounds; i++)
 	test(`at random, ${i}`, () => round(i, i % 2 === 0), 60_000);

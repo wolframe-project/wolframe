@@ -137,7 +137,7 @@ What to know about it:
 - **Pulling** first shows what will change and merges what both sides have changed in different places. Where both have changed the same thing, you choose: Wolframe's, Git's or both. Until then nothing changes on either side. Uncommitted changes are no problem, and others can go on writing. The version before stays in the history as "Before pulling from Git".
 - **Never overwritten:** if the repository has something newer, Wolframe asks for a pull first.
 - **Your name in commits** can be changed in the ⋯ menu of the Git window. The address is made up until you enter one.
-- **What isn't in it:** the history, people and teams of Wolframe, own packages the document imports, and files whose name starts with a dot. In the other direction those, links, submodules and files over 50 MB stay in the repository, untouched.
+- **What isn't in it:** the history, people and teams of Wolframe, own packages the document imports, and files whose name starts with a dot. Files over 50 MB stay out as well. In the other direction those, links and submodules stay in the repository, untouched; if a file has become too large there, the document keeps the one it has.
 - **A folder deleted in Git** doesn't delete the document. One made there doesn't become a document.
 - **The key** lies on the server, not in its nightly backups of the database, and opens only this repository. Whoever administers the server could read it. "Disconnect…" deletes it there; remove it from the repository as well.
 

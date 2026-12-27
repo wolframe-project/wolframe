@@ -10,10 +10,11 @@ Approved by Markus on 2026-12-27: [Wolframe: Git](https://claude.ai/artifact/Mne
 
 Small things that follow from these and aren't in the artifact:
 
-- "3 files with a dot at the start of the name stay out" below what isn't committed, and "2 files a document can't hold stay only in the repository" before a pull.
+- "3 files with a dot at the start of the name stay out" below what isn't committed, and "2 files a document can't hold stay only in the repository" before a pull. With other reasons it says "…stay out: a dot at the start of the name, or too large for Git".
 - "A repository of its own…" in ⋯ of the window when the document is in the repository with all documents; "Show the key…" and "Disconnect…" are then only on the documents page.
 - "Show the key…" is the step with the key from connecting, with "Back" and the test.
 - When somebody has written meanwhile, it says "Somebody has just changed this here": who it was isn't known for certain.
+- If there is something newer in the repository when a pull is confirmed, what it would do is shown once more, with the choices that still fit, and a message says so.
 - What went on after the window was closed says so in a message at the bottom.
 - "Disconnect…" asks in a dialog over the window.
 

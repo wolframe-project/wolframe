@@ -392,6 +392,52 @@ await run([
 		}
 	],
 	[
+		'the same place in two documents, and something newer in between',
+		async (page, app) => {
+			const user = person(page, 'tom');
+			const ids: string[] = [];
+			for (const title of ['One', 'Two'])
+				ids.push(await make(app, user, { 'main.typ': 'v1\n' }, title));
+			const there = await joined(app, user, '/api/git');
+			there.commit('Hers', { 'One/main.typ': 'v3\n', 'Two/main.typ': 'v3\n' });
+			for (const id of ids) {
+				await open(page, app, user, id);
+				await type(page, 'ours');
+			}
+			await page.goto(app.urlOf(user));
+			await button(page, 'More').click();
+			await page.getByRole('menuitem', { name: 'Git for my documents…' }).click();
+			await button(page, 'Pull…').click();
+			await button(page, 'Decide 2 places').click();
+			await win(page).getByText('0 of 2 decided').waitFor();
+			const git_ = win(page).getByRole('region', { name: 'Git', exact: true });
+			await git_.getByRole('button', { name: 'Take this' }).click();
+			await win(page).getByText('1 of 2 decided').waitFor();
+			const places = win(page).getByRole('navigation', { name: 'Places' }).getByRole('button');
+			await places.nth(1).click();
+			const mine = win(page).getByRole('region', { name: 'Wolframe', exact: true });
+			await mine.getByRole('button', { name: 'Take this' }).click();
+			// somebody else commits, and looks there
+			there.commit('Later', { 'One/new.typ': 'new\n' });
+			await job(app, user, '/api/git/look');
+			await button(page, 'Pull').click();
+			await page.getByText('There is something newer').waitFor();
+			await button(page, 'Decide 2 places').click();
+			await win(page).getByText('2 of 2 decided').waitFor();
+			await button(page, 'Pull').click();
+			await page.getByText('Pulled 2 commits.').waitFor();
+			const all: string[] = [];
+			for (const id of ids) {
+				await open(page, app, user, id);
+				all.push(await text(page));
+			}
+			deepEqual(all.map((t) => t.replace(/ours|v1/g, 'mine').replace(/\n/g, ' ')).sort(), [
+				'main.typ:mine mine',
+				'main.typ:v3 |new.typ:new '
+			]);
+		}
+	],
+	[
 		'who may do what, the name in commits, disconnecting',
 		async (page, app) => {
 			const [user, writer, reader] = ['quin', 'rea', 'sid'].map((n) => person(page, n));

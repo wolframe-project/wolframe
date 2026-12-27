@@ -11,14 +11,22 @@ import type { Kept } from './store.ts';
 
 /** As for uploads. */
 const LARGEST = 50 * 2 ** 20;
+const tooLarge = (text: string) => text.length > LARGEST / 4 && Buffer.byteLength(text) > LARGEST;
 
 /** A file with its contents: a text as documents have it, or the hash of a blob here. */
 export type Item = Kept & { text?: string; blob?: string; size?: number };
 
+/** To a Mac's file system names with and without these are the same, so Git's servers may look at them
+ *  without, too: `.git` with one of them in it would be refused for ever. */
+const UNSEEN = /[\u200b-\u200f\u202a-\u202e\u206a-\u206f\ufeff]/g;
+
 /** Names with a dot in front stay out, in both directions: `.git` would be dangerous, and
  *  `.github/workflows` would let everybody who can write run things there. */
 const dotted = (path: string) =>
-	path.split('/').some((s) => s.startsWith('.') || /^git~\d/i.test(s));
+	path
+		.replace(UNSEEN, '')
+		.split('/')
+		.some((s) => s.startsWith('.') || /^git~\d/i.test(s));
 export const committable = (path: string) => cleanPath(path) === path && !dotted(path);
 /** Can a document hold it? */
 export const holds = (e: Entry): e is Entry & { path: string } =>
@@ -104,9 +112,12 @@ async function blobOid(hash: string): Promise<{ oid: string; size: number } | nu
 
 /** Which file of the document is which of the last commit: by its id, or a new one under the name
  *  of one that is gone. */
-export function pair<T extends { id: string; path: string }>(last: Kept[], now: T[]): Map<Kept, T> {
+export function pair<K extends Kept, T extends { id: string; path: string }>(
+	last: K[],
+	now: T[]
+): Map<K, T> {
 	const byId = new Map(now.map((f) => [f.id, f]));
-	const out = new Map<Kept, T>();
+	const out = new Map<K, T>();
 	const used = new Set<T>();
 	for (const k of last) {
 		const f = k.id ? byId.get(k.id) : undefined;
@@ -122,8 +133,8 @@ export function pair<T extends { id: string; path: string }>(last: Kept[], now: 
 	return out;
 }
 
-/** The document's files as they would be committed. */
-export async function items(files: Live[], last: Kept[]): Promise<Item[]> {
+/** The document's files as they would be committed. `large` gets the paths of those that are too large. */
+export async function items(files: Live[], last: Kept[], large: string[] = []): Promise<Item[]> {
 	const was = new Map([...pair(last, files)].map(([k, f]) => [f, k]));
 	const out: Item[] = [];
 	for (const f of files) {
@@ -131,6 +142,10 @@ export async function items(files: Live[], last: Kept[]): Promise<Item[]> {
 		const k = was.get(f);
 		const at = { path: f.path, id: f.id, mode: k?.mode ?? '100644' };
 		if (f.text !== undefined) {
+			if (tooLarge(f.text)) {
+				large.push(f.path);
+				continue;
+			}
 			const own = oidOf(f.text);
 			const text = f.text;
 			if (k && (k.plain ?? k.oid) === own) out.push({ ...kept(k), ...at, text });
@@ -141,7 +156,8 @@ export async function items(files: Live[], last: Kept[]): Promise<Item[]> {
 			continue;
 		}
 		const got = f.blob ? await blobOid(f.blob) : null;
-		if (got) out.push({ ...at, ...got, blob: f.blob });
+		if (got && got.size > LARGEST) large.push(f.path);
+		else if (got) out.push({ ...at, ...got, blob: f.blob });
 		// named, but not uploaded (yet): as it was
 		else if (k) out.push({ ...kept(k), ...at });
 	}
@@ -165,21 +181,136 @@ export function changes(last: Kept[], now: Item[]): GitFile[] {
 }
 
 /** The part of a commit that lies in this folder ('' = all of it), with paths from there. */
-export function within(entries: Entry[], folder: string | null): (Entry & { path: string })[] {
-	if (folder === null) return [];
+export function within(entries: Entry[], folder: string | null | undefined) {
+	const held: (Entry & { path: string })[] = [];
+	/** What a document can't hold. */
+	const others = new Set<string>();
 	const top = folder && `${folder}/`;
-	return entries.flatMap((e) => {
-		if (!e.path?.startsWith(top)) return [];
-		const in_ = { ...e, path: e.path.slice(top.length) };
-		return holds(in_) ? [in_] : [];
-	});
+	for (const e of folder === null || folder === undefined ? [] : entries) {
+		if (!e.path?.startsWith(top!)) {
+			if (!folder) others.add('?');
+			continue;
+		}
+		const path = e.path.slice(top!.length);
+		const in_: Entry = { ...e, path };
+		if (holds(in_)) held.push(in_);
+		else others.add(path);
+	}
+	return { held, others };
 }
+
+const lines = (text: string) => {
+	const all = new Map<string, number>();
+	for (const l of text.split('\n')) all.set(l, (all.get(l) ?? 0) + 1);
+	return all;
+};
+/** How much of the longer one is in the other: 0 to 1. */
+function alike(a: Map<string, number>, b: Map<string, number>) {
+	let [both, x, y] = [0, 0, 0];
+	for (const [l, n] of a) {
+		x += n * (l.length + 1);
+		both += Math.min(n, b.get(l) ?? 0) * (l.length + 1);
+	}
+	for (const [l, n] of b) y += n * (l.length + 1);
+	return both / Math.max(x, y);
+}
+/** More pairs than this aren't compared line by line, only by their contents as a whole. */
+const PAIRS = 2500;
+/** Which file of the other side is which, where there are no ids: the one with the same path; else one
+ *  that is new there and like it. If a whole folder has moved, its files go together. Only what can't
+ *  be another one: a wrong guess would put somebody's change into the wrong file. */
+export function followed<A extends Item, B extends Item>(before: A[], after: B[]): Map<A, B> {
+	const byPath = new Map(after.map((f) => [f.path, f]));
+	const out = new Map<A, B>();
+	for (const a of before) {
+		const b = byPath.get(a.path);
+		if (!b) continue;
+		out.set(a, b);
+		byPath.delete(a.path);
+	}
+	const gone = before.filter((a) => !out.has(a));
+	const fresh = [...byPath.values()];
+	type Pair = { a: A; b: B; like: number; move: string; named: number };
+	const all: Pair[] = [];
+	const add = (a: A, b: B, like: number) => {
+		const [x, y] = [a.path.split('/'), b.path.split('/')];
+		const named = x.at(-1) === y.at(-1) ? 1 : 0;
+		while (x.length && x.at(-1) === y.at(-1)) {
+			x.pop();
+			y.pop();
+		}
+		all.push({ a, b, like, named, move: named ? JSON.stringify([x, y]) : '' });
+	};
+	if (gone.length * fresh.length <= PAIRS) {
+		const known = new Map([...gone, ...fresh].map((f) => [f, lines(f.text ?? '')]));
+		for (const a of gone)
+			for (const b of fresh) {
+				const like = same(a, b)
+					? 1
+					: a.text && b.text
+						? alike(known.get(a)!, known.get(b)!) * 0.99
+						: 0;
+				if (like >= 0.5) add(a, b, like);
+			}
+	} else {
+		const byText = new Map<string, B[]>();
+		for (const b of fresh) {
+			const k = b.plain ?? b.oid;
+			byText.set(k, [...(byText.get(k) ?? []), b]);
+		}
+		for (const a of gone) {
+			const l = byText.get(a.plain ?? a.oid) ?? [];
+			if (l.length <= 20) for (const b of l) add(a, b, 1);
+		}
+	}
+	const moves = new Map<string, number>();
+	for (const p of all) if (p.move) moves.set(p.move, (moves.get(p.move) ?? 0) + 1);
+	const rank = (p: Pair) => {
+		const n = moves.get(p.move) ?? 0;
+		return [n > 1 ? n : 0, p.like, p.named];
+	};
+	const ranked = all.map((p) => ({ ...p, rank: rank(p) })).sort((p, q) => compare(q.rank, p.rank));
+	for (let left = ranked, before = -1; left.length !== before;) {
+		before = left.length;
+		// the best for both, and no other as good
+		const [bestA, bestB] = [new Map<A, (typeof left)[0][]>(), new Map<B, (typeof left)[0][]>()];
+		for (const p of left) {
+			for (const [m, k] of [
+				[bestA, p.a],
+				[bestB, p.b]
+			] as [Map<unknown, typeof left>, unknown][]) {
+				const l = m.get(k);
+				if (!l) m.set(k, [p]);
+				else if (!compare(l[0].rank, p.rank)) l.push(p);
+			}
+		}
+		const used = new Set<Item>();
+		for (const p of left)
+			if (
+				bestA.get(p.a)![0] === p &&
+				bestB.get(p.b)![0] === p &&
+				bestA.get(p.a)!.length === 1 &&
+				bestB.get(p.b)!.length === 1
+			) {
+				out.set(p.a, p.b);
+				used.add(p.a).add(p.b);
+			}
+		left = left.filter((p) => !used.has(p.a) && !used.has(p.b));
+	}
+	return out;
+}
+const compare = (a: number[], b: number[]) => {
+	const i = a.findIndex((x, i) => x !== b[i]);
+	return i < 0 ? 0 : a[i] - b[i];
+};
 
 export type Moved = { from: string | null; to: string | null; files: Kept[] };
 /** The files of a commit made from another one: the documents' folders `from` there are `to` now, with
  *  these files (`to` null: gone). All others stay, and so does what a document can't hold, unless a
  *  file of a document has its name. */
 export function composed(entries: Entry[], docs: Moved[]) {
+	const tops = docs.flatMap((d) => (d.to === null ? [] : [d.to]));
+	if (new Set(tops).size < tops.length) throw new Error('Two documents in one folder');
 	const folders = new Map(
 		docs.flatMap((d) => (d.from === null ? [] : [[raw(d.from), d] as const]))
 	);
@@ -217,11 +348,15 @@ export function composed(entries: Entry[], docs: Moved[]) {
 
 /** The folder of a document with this title. */
 export function folderName(title: string): string {
-	const s = title
+	const all = title
+		.replace(UNSEEN, '')
+		.toWellFormed()
 		.normalize('NFC')
-		.replace(/[\\/:*?"<>|\p{Cc}]+/gu, '-')
-		.slice(0, 100)
-		.replace(/^[\s.]+|[\s.]+$/g, '');
+		.replace(/[\\/:*?"<>|\p{Cc}]+/gu, '-');
+	// (whole characters; a file system takes 255 bytes)
+	let s = '';
+	for (const c of [...all].slice(0, 100)) if (Buffer.byteLength(s + c) <= 200) s += c;
+	s = s.replace(/^[\s.]+|[\s.]+$/g, '');
 	return s && !/^git~\d/i.test(s) ? s : 'Untitled';
 }
 /** The same with a number if it is taken (small and capital letters are one to some systems). */

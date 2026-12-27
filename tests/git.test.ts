@@ -1,5 +1,13 @@
 import './setup.ts';
-import { existsSync, readdirSync, readFileSync, statSync, symlinkSync } from 'node:fs';
+import {
+	existsSync,
+	readdirSync,
+	readFileSync,
+	rmSync,
+	statSync,
+	symlinkSync,
+	writeFileSync
+} from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test';
 import * as Y from 'yjs';
@@ -11,6 +19,7 @@ import {
 	append,
 	create,
 	filesOf,
+	fromFiles,
 	listen,
 	purge,
 	setDeleted,
@@ -165,7 +174,7 @@ describe('connecting', () => {
 		await disconnect(id);
 		expect(existsSync(dirOf(id))).toBe(false);
 		expect(ownRepo(doc)).toBeNull();
-		expect(db.query('SELECT 1 FROM repo_docs WHERE repo = ?').get(id)).toBeNull();
+		expect(db.query('SELECT 1 FROM repo_points WHERE repo = ?').get(id)).toBeNull();
 	});
 	test('a server that is down says so, and one can still commit', async () => {
 		const doc = make({ 'main.typ': 'x' });
@@ -808,5 +817,344 @@ describe('one repository for all documents', () => {
 		await push(id);
 		expect(Object.values(there.files()).sort()).toEqual(['1', '2', '3', '4', '5']);
 		expect(Object.keys(there.files()).some((f) => /(^|\/)\./.test(f))).toBe(false);
+	});
+});
+
+describe('nothing is lost, and nothing ends up in the wrong place', () => {
+	const long = Array.from({ length: 20 }, (_, i) => `line ${i}\n`).join('');
+	async function equal(all: Record<string, string>, owner?: string, title = 'Heat') {
+		const doc = make(all, title, owner);
+		const j = await joined(owner ? { owner } : { doc });
+		await commit(j.id, bo, 'first');
+		await push(j.id);
+		return { doc, ...j };
+	}
+	const choose = (p: GitPull, c: Choice) => Object.fromEntries(p.places.map((x) => [x.key, c]));
+
+	test('the server stops after a push, before it knows that it is done', async () => {
+		const { doc, id, there } = await equal({ 'main.typ': 'a\nb\nc\n' }, 'n1');
+		write(doc, 'main.typ', 'a\nb\nc\nd\n');
+		setMeta(doc, { title: 'Warm' });
+		await commit(id, bo, 'second');
+		const { remote } = repoById(id)!;
+		const points = db.query('SELECT * FROM repo_points WHERE repo = ?').all(id);
+		await push(id);
+		db.run('UPDATE repos SET remote = ? WHERE id = ?', [remote, id]);
+		db.run('DELETE FROM repo_points WHERE repo = ?', [id]);
+		for (const p of points as Record<string, string>[])
+			db.run('INSERT INTO repo_points (repo, id, n, places) VALUES (?, ?, ?, ?)', [
+				...[p.repo, p.id, p.n, p.places]
+			]);
+		write(doc, 'main.typ', 'a\nb\nc\nd\ne\n');
+		await commit(id, bo, 'third, not pushed');
+		there.commit('hers', { 'Warm/main.typ': 'ANA\nb\nc\nd\n' });
+		await pullNow(id);
+		expect(texts(doc)).toEqual({ 'main.typ': 'ANA\nb\nc\nd\ne\n' });
+		await push(id);
+		expect(there.files()).toEqual({ 'Warm/main.typ': 'ANA\nb\nc\nd\ne\n' });
+	});
+
+	test('files with the same contents aren’t taken for each other', async () => {
+		for (const how of ['title', 'folder here', 'folder there']) {
+			const { doc, id, there } = await equal(
+				{ 'one/notes.typ': long, 'two/notes.typ': long },
+				`n2${how}`
+			);
+			const [to, top] = [how === 'folder here' ? 'k/' : '', how === 'title' ? 'Warm' : 'Heat'];
+			const hers = long.replace('line 3\n', 'ANA in two\n');
+			if (how === 'folder there')
+				there.commit('hers', { 'Heat/k/two/notes.typ': hers, 'Heat/two/notes.typ': null }, () =>
+					there.git('mv', 'Heat/one', 'Heat/k/one')
+				);
+			else there.commit('hers', { 'Heat/two/notes.typ': hers });
+			if (how === 'title') setMeta(doc, { title: 'Warm' });
+			if (how === 'folder here')
+				edit(doc, (d) => {
+					for (const f of ['one', 'two'])
+						rename(d, file(d, `${f}/notes.typ`).id, `k/${f}/notes.typ`);
+				});
+			const mine = long.replace('line 15\n', 'BO in one\n');
+			write(doc, `${to}one/notes.typ`, mine);
+			await commit(id, bo, 'x');
+			const p = await pullNow(id);
+			expect(p.places).toEqual([]);
+			const k = how === 'title' ? '' : 'k/';
+			expect(texts(doc)).toEqual({ [`${k}one/notes.typ`]: mine, [`${k}two/notes.typ`]: hers });
+			await push(id);
+			expect(there.files()).toEqual({
+				[`${top}/${k}one/notes.typ`]: mine,
+				[`${top}/${k}two/notes.typ`]: hers
+			});
+		}
+	});
+	test('what can’t be told apart is asked, not guessed', async () => {
+		const { doc, id, there } = await equal({ 'a.typ': long, 'b.typ': long, 'main.typ': '' });
+		there.commit('hers', {}, () => {
+			there.git('mv', 'a.typ', 'x.typ');
+			there.git('mv', 'b.typ', 'y.typ');
+		});
+		write(doc, 'a.typ', long.replace('line 1\n', 'mine\n'));
+		const p = await pull(id, bo);
+		expect(p.places.map((x) => [x.kind, x.path])).toEqual([['deleted', 'a.typ']]);
+		await go(id, p, choose(p, 'ours'));
+		expect(Object.keys(texts(doc))).toEqual(['a.typ', 'main.typ', 'x.typ', 'y.typ']);
+	});
+
+	test('two documents with one title never share a folder', async () => {
+		const there = server.repo();
+		there.commit('hers', { 'Heat/main.typ': 'from git\n' });
+		const [a, b] = [1, 2].map((n) => make({ 'main.typ': `${n}\n` }, 'Heat', 'n3'));
+		const { id } = await joined({ owner: 'n3' }, there);
+		await commit(id, bo, 'only one', [a]);
+		const p = await pull(id, bo);
+		expect(p.places.map((x) => x.doc)).toEqual([a]);
+		await go(id, p, choose(p, 'ours'));
+		await commit(id, bo, 'all');
+		await push(id);
+		expect(there.files()).toEqual({ 'Heat/main.typ': '1\n', 'Heat (2)/main.typ': '2\n' });
+		expect([texts(a), texts(b)]).toEqual([{ 'main.typ': '1\n' }, { 'main.typ': '2\n' }]);
+	});
+	test('connected again, each document finds its own folder', async () => {
+		const a = make({ 'main.typ': 'one\n' }, 'Draft', 'n4');
+		const b = make({ 'main.typ': 'two\n', 'b.typ': 'b' }, 'Heat', 'n4');
+		const { id, there } = await joined({ owner: 'n4' });
+		await commit(id, bo, 'x');
+		setMeta(a, { title: 'Heat' });
+		await commit(id, bo, 'y');
+		await push(id);
+		await disconnect(id);
+		const again = await joined({ owner: 'n4' }, there);
+		const p = await pullNow(again.id);
+		expect([p.changes, p.places]).toEqual([[], []]);
+		expect([texts(a), texts(b)]).toEqual([
+			{ 'main.typ': 'one\n' },
+			{ 'main.typ': 'two\n', 'b.typ': 'b' }
+		]);
+		expect(await status(repoById(again.id)!)).toMatchObject({ docs: [], ahead: 0 });
+	});
+
+	test('the same place in two documents: each has a choice of its own', async () => {
+		const docs = ['A', 'B'].map((t) => make({ 'main.typ': 'v1\n' }, t, 'n5'));
+		const { id, there } = await joined({ owner: 'n5' });
+		await commit(id, bo, 'x');
+		await push(id);
+		there.commit('hers', { 'A/main.typ': 'v3\n', 'B/main.typ': 'v3\n' });
+		for (const d of docs) write(d, 'main.typ', 'v2\n');
+		const p = await pull(id, bo);
+		const [x, y] = p.places.map((x) => x.key);
+		expect(x).not.toBe(y);
+		await go(id, p, { [x]: 'ours', [y]: 'theirs' });
+		expect(docs.map((d) => texts(d)['main.typ'])).toEqual(['v2\n', 'v3\n']);
+	});
+	test('a choice doesn’t slip to a place that says the same', async () => {
+		const { doc, id, there } = await equal({ 'main.typ': `x\n${long}x\n` });
+		there.commit('hers', { 'main.typ': `her\n${long}her\n` });
+		write(doc, 'main.typ', `mine\n${long}mine\n`);
+		const p = await pull(id, bo);
+		const choices = { [p.places[0].key]: 'theirs', [p.places[1].key]: 'ours' } as const;
+		write(doc, 'main.typ', `mine, too\n${long}mine\n`);
+		const again = await go(id, p, choices);
+		expect(again.places.map((x) => x.choice)).toEqual([null, null]);
+	});
+
+	test('what is typed into a file while it is being deleted is asked about', async () => {
+		const { doc, id, there } = await equal({ 'main.typ': 'a\n', 'old.typ': 'o\n' });
+		there.commit('hers', { 'old.typ': null });
+		const p = await pull(id, bo);
+		let once = false;
+		const late = await go(id, p, {}, () => {
+			if (!once) edit(doc, (d) => file(d, 'old.typ').text!.insert(0, 'new '));
+			return (once = true);
+		});
+		expect(late.done).toBe(false);
+		expect(late.places).toMatchObject([{ kind: 'deleted', text: 'new o\n', choice: null }]);
+		expect(texts(doc)['old.typ']).toBe('new o\n');
+	});
+
+	test('back from a repository of its own, while somebody worked in its folder', async () => {
+		const { doc, id, there } = await equal({ 'main.typ': 'a\n' }, 'n6');
+		make({ 'main.typ': 'b\n' }, 'B', 'n6');
+		const own = await joined({ doc });
+		await commit(id, bo, 'without Heat');
+		await disconnect(own.id);
+		there.commit('hers', { 'Heat/main.typ': 'ANA\n' });
+		await pullNow(id);
+		expect(texts(doc)).toEqual({ 'main.typ': 'ANA\n' });
+		await push(id);
+		expect(there.files()['Heat/main.typ']).toBe('ANA\n');
+		expect(await status(repoById(id)!, doc)).toMatchObject({ files: [], ahead: 0 });
+	});
+	test('one that has left: what somebody has changed in its folder isn’t deleted unseen', async () => {
+		const { doc, id, there } = await equal({ 'main.typ': 'a\n' }, 'n7');
+		make({ 'main.typ': 'b\n' }, 'B', 'n7');
+		setOwner(doc, 'n7-other');
+		await commit(id, bo, 'without Heat');
+		there.commit('hers', { 'Heat/main.typ': 'ANA\n' });
+		await pullNow(id);
+		await push(id);
+		expect(there.files()).toEqual({ 'B/main.typ': 'b\n', 'Heat/main.typ': 'ANA\n' });
+		expect(texts(doc)).toEqual({ 'main.typ': 'a\n' });
+	});
+	test('one that is given away during the pull isn’t changed', async () => {
+		const { doc, id, there } = await equal({ 'main.typ': 'a\n' }, 'n8');
+		there.commit('hers', { 'Heat/main.typ': 'ANA\n' });
+		const p = await pull(id, bo);
+		const doing = go(id, p, {}, () => {
+			setOwner(doc, 'n8-other');
+			return true;
+		});
+		await expect(doing).rejects.toThrow('left this repository');
+		expect(texts(doc)).toEqual({ 'main.typ': 'a\n' });
+	});
+
+	test('odd commits: no date, one far away, strange letters', async () => {
+		for (const date of ['', ' 316500000000 +0000', ' 1700000000 +0000']) {
+			const { doc, id, there } = await equal({ 'main.typ': 'a\n' });
+			there.commit('a\x1fb\x1ec', { 'b\x1e.txt': 'b', 'main.typ': 'b\n' });
+			const c = there.git('cat-file', 'commit', 'HEAD').replace(/(committer .*>).*/, `$1${date}`);
+			const at = join(there.at, 'odd');
+			writeFileSync(at, c);
+			const oid = there.git('hash-object', '-t', 'commit', '-w', '--literally', at).trim();
+			there.git('push', '-q', '-f', 'origin', `${oid}:refs/heads/main`);
+			write(doc, 'main.typ', 'c\n');
+			const p = await pull(id, bo);
+			expect(p.commits.map((c) => c.message)).toEqual(['a\x1fb\x1ec']);
+			expect(p.places).toMatchObject([{ who: 'Ana Berg' }]);
+			await go(id, p, choose(p, 'theirs'));
+			expect((await status(repoById(id)!, doc)).log).toHaveLength(2);
+		}
+	});
+	test('the folder with the copies is gone after a restore: a new key, and it goes on', async () => {
+		const { doc, id, there } = await equal({ 'main.typ': 'a\n' });
+		const { public_key } = repoById(id)!;
+		rmSync(dirOf(id), { recursive: true });
+		const s = await status(repoById(id)!, doc);
+		expect(s.repo.key).not.toBe(public_key);
+		expect(kinds(s.files)).toEqual(['new main.typ']);
+		server.letIn(s.repo.key);
+		await pullNow(id);
+		expect(await status(repoById(id)!, doc)).toMatchObject({ files: [], ahead: 0, behind: 0 });
+		expect(there.log()).toHaveLength(1);
+	});
+
+	test('a file grows too large there: it stays here, and theirs stays there', async () => {
+		const { doc, id, there } = await equal({ 'main.typ': 'a\n', 'data.csv': 'a,b\n' });
+		const large = 'a,b,c\n'.repeat(9e6);
+		there.commit('hers', { 'data.csv': large, 'main.typ': 'b\n' });
+		const p = await pullNow(id);
+		expect([kinds(p.changes[0].files), p.left]).toEqual([['changed main.typ'], ['data.csv']]);
+		expect(texts(doc)).toEqual({ 'main.typ': 'b\n', 'data.csv': 'a,b\n' });
+		expect(await status(repoById(id)!, doc)).toMatchObject({ files: [], left: ['data.csv'] });
+		write(doc, 'main.typ', 'c\n');
+		await commit(id, bo, 'c');
+		there.commit('hers', { 'x.typ': 'x' });
+		await pullNow(id);
+		await push(id);
+		expect(there.files()['data.csv'].length).toBe(large.length);
+		expect(there.files()['main.typ']).toBe('c\n');
+		// small again: both are asked for
+		there.commit('hers', { 'data.csv': 'a,b,c\n' });
+		expect((await pull(id, bo)).places).toMatchObject([{ path: 'data.csv' }]);
+	});
+	test('a file of ours that is too large stays out, and says so', async () => {
+		const film = { path: 'film.bin', bytes: new Uint8Array(51 * 2 ** 20) };
+		const doc = fromFiles('bo', 'Zip', [{ path: 'main.typ', bytes: Buffer.from('x\n') }, film]);
+		const { id, there } = await joined({ doc });
+		await commit(id, bo, 'x');
+		await push(id);
+		expect(there.files()).toEqual({ 'main.typ': 'x\n' });
+		expect(await status(repoById(id)!, doc)).toMatchObject({ files: [], left: ['film.bin'] });
+	});
+	test('a merge doesn’t change mixed line ends of a file nobody has touched', async () => {
+		const there = server.repo();
+		const mixed = '1\r\n2\r\n3\n4\r\n';
+		there.commit('hers', { 'mixed.csv': mixed, 'main.typ': 'a\n' });
+		const doc = make({ 'main.typ': 'a\n', 'other.typ': 'o\n' });
+		const { id } = await joined({ doc }, there);
+		await pullNow(id);
+		await commit(id, bo, 'x');
+		await push(id);
+		there.commit('hers', { 'main.typ': 'b\n' });
+		write(doc, 'other.typ', 'o2\n');
+		await commit(id, bo, 'o');
+		await pullNow(id);
+		await push(id);
+		expect(there.files()['mixed.csv']).toBe(mixed);
+	});
+	test('a text with NULs in it is chosen as a whole', async () => {
+		const { doc, id, there } = await equal({ 'main.typ': 'a\n', 'd.csv': 'a\0,\0b\0\n\0' });
+		there.commit('hers', { 'd.csv': 'z\0,\0b\0\n\0' });
+		write(doc, 'd.csv', 'a\0,\0c\0\n\0');
+		const p = await pull(id, bo);
+		expect(p.places).toMatchObject([{ kind: 'file', path: 'd.csv' }]);
+		await go(id, p, choose(p, 'theirs'));
+		expect(texts(doc)['d.csv']).toBe('z\0,\0b\0\n\0');
+	});
+
+	test('names that a server would refuse for ever stay out', async () => {
+		const doc = make({ 'main.typ': 'a\n', '\u200c.git/config': 'x', '.g\u200cit/x': 'x' });
+		const { id, there } = await joined({ doc });
+		Bun.spawnSync(['git', '-C', there.at, 'config', 'receive.fsckObjects', 'true']);
+		await commit(id, bo, 'x');
+		await push(id);
+		expect(there.files()).toEqual({ 'main.typ': 'a\n' });
+	});
+	test('long titles: whole characters, and no longer than a file system takes', async () => {
+		make({ 'main.typ': 'a\n' }, `${'x'.repeat(99)}😀 end`, 'n9');
+		make({ 'main.typ': 'b\n' }, '熱'.repeat(100), 'n9');
+		make({ 'main.typ': 'c\n' }, '\u200c.git', 'n9');
+		const { id, there } = await joined({ owner: 'n9' });
+		await commit(id, bo, 'x');
+		await push(id);
+		expect(await status(repoById(id)!)).toMatchObject({ docs: [], ahead: 0 });
+		expect(there.git('fsck', '--strict')).toBe('');
+		for (const f of Object.keys(there.files()))
+			expect(Buffer.byteLength(f.split('/')[0])).toBeLessThanOrEqual(255);
+	});
+	test('the reason of a server is shown, whatever words are in it', async () => {
+		const { doc, id, there } = await equal({ 'main.typ': 'a\n' });
+		write(doc, 'main.typ', 'b\n');
+		await commit(id, bo, 'x');
+		const hook = join(there.at, 'hooks/pre-receive');
+		writeFileSync(hook, '#!/bin/sh\necho "Protected: reference not found"; exit 1\n', {
+			mode: 0o755
+		});
+		await expect(push(id)).rejects.toThrow('Protected: reference not found');
+	});
+	test('disconnecting ends what is running, and nobody else waits for a slow server', async () => {
+		const { doc, id } = await equal({ 'main.typ': 'a\n' });
+		const other = await equal({ 'main.typ': 'a\n' });
+		write(other.doc, 'main.typ', 'b\n');
+		server.slow(10);
+		const looks = [id, id, other.id].map((i) =>
+			look(i).then(
+				() => '',
+				(e: Error) => e.message
+			)
+		);
+		await Bun.sleep(300);
+		const begun = Date.now();
+		await disconnect(id);
+		expect(await Promise.all(looks.slice(0, 2))).toEqual(
+			Array(2).fill('It isn’t connected any more.')
+		);
+		expect(ownRepo(doc)).toBeNull();
+		expect(existsSync(dirOf(id))).toBe(false);
+		// a third one commits although all of this is slow
+		const third = make({ 'main.typ': 'x' });
+		server.slow(0);
+		const j = await joined({ doc: third });
+		await commit(j.id, bo, 'x');
+		expect(Date.now() - begun).toBeLessThan(6000);
+		await looks[2];
+	});
+	test('whoever may not any more neither commits nor pushes', async () => {
+		const { doc, id, there } = await equal({ 'main.typ': 'a\n' });
+		write(doc, 'main.typ', 'b\n');
+		await expect(commit(id, bo, 'x', [doc], () => false)).rejects.toThrow('any more');
+		expect((await status(repoById(id)!, doc)).ahead).toBe(0);
+		await commit(id, bo, 'x');
+		await expect(push(id, () => false)).rejects.toThrow('any more');
+		expect(there.log()).toHaveLength(1);
 	});
 });

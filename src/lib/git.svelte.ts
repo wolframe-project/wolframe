@@ -208,7 +208,9 @@ export class Git {
 			return;
 		}
 		this.pulling = p;
-		this.choices = {};
+		// (pulled once more: what still says the same is still decided)
+		const keys = new Set(p.places.map((x) => x.key));
+		this.choices = Object.fromEntries(Object.entries(this.choices).filter(([k]) => keys.has(k)));
 		this.place = '';
 		this.fresh = new Set();
 		this.view = 'pull';
@@ -219,7 +221,13 @@ export class Git {
 		const choices = $state.snapshot(this.choices);
 		await this.settled(); // (what comes later is merged as well)
 		const p = await this.#run<GitPull>('pull', { at: was.at, choices });
-		if (!p) return;
+		if (!p) {
+			if (!this.view || this.trouble?.fault !== 'changed') return;
+			// (somebody else has looked there: once more, with the choices that still fit)
+			await this.pull();
+			if (this.view === 'pull') toast('There is something newer. Please look at it once more');
+			return;
+		}
 		if (!p.done) {
 			if (!this.view) return void toast('Not pulled: there is something new to decide');
 			const old = new Set(was.places.map((x) => x.key));

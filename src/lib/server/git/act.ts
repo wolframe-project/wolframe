@@ -77,9 +77,18 @@ const owning = (event: Event) => {
 
 // ---- what takes longer ----
 
-type Job = GitJob & { user: string; repo: string; over: Promise<void> };
+type Job = GitJob & {
+	user: string;
+	repo: string;
+	over: Promise<void>;
+	/** Somebody has the answer: it isn't kept for long any more, it can be large. */
+	told?: true;
+};
 const jobs = new Map<string, Job>();
 const KEPT = 10 * 60_000;
+const KEPT_TOLD = 60_000;
+/** What waits for other servers, for each user. */
+const AT_ONCE = 5;
 /** A proxy gives up after a minute. */
 const PATIENCE = 20_000;
 
@@ -88,6 +97,11 @@ const running = (repo: string) =>
 
 /** Goes on when the browser doesn't wait for it any more. */
 function begin(user: User, r: Repo, what: GitDoing, act: () => Promise<unknown>): Job {
+	const others = [...jobs.values()].filter(
+		(j) => j.user === user.name && !j.done && j.what !== 'commit'
+	);
+	if (what !== 'commit' && others.length >= AT_ONCE)
+		error(429, 'Too much at once. Try again in a moment.');
 	const job: Job = {
 		...{ job: crypto.randomUUID(), what, done: false, user: user.name, repo: r.id },
 		over: Promise.resolve()
@@ -115,8 +129,19 @@ async function answer(job: Job, patience = PATIENCE): Promise<Response> {
 	let t: ReturnType<typeof setTimeout>;
 	await Promise.race([job.over, new Promise((ok) => (t = setTimeout(ok, patience)))]);
 	clearTimeout(t!);
+	if (job.done && !job.told) {
+		job.told = true;
+		setTimeout(() => jobs.delete(job.job), KEPT_TOLD).unref();
+	}
 	const { job: id, what, done, result, failed } = job;
 	return Response.json({ job: id, what, done, result, failed } satisfies GitJob);
+}
+/** Many can open the window at once, and one look is enough for all of them. */
+const looks = new Map<string, Promise<unknown>>();
+function lookOnce(id: string) {
+	const is = looks.get(id) ?? look(id).finally(() => looks.delete(id));
+	looks.set(id, is);
+	return is;
 }
 /** Those who have one of its documents open ask again whether something waits. */
 function said(id: string) {
@@ -197,11 +222,19 @@ export async function act(event: Event): Promise<Response> {
 	const { repo, doc, user } = way(event);
 	if (!repo) error(404, 'Not found');
 	const run = (what: GitDoing, fn: () => Promise<unknown>) => answer(begin(user, repo, what, fn));
-	if (what === 'look') return run(what, () => look(repo.id));
-	if (what === 'push') return run(what, () => push(repo.id));
+	/** Still the same, right before it is done: it may have waited for a while. */
+	const may = () => {
+		try {
+			return way(event).repo?.id === repo.id;
+		} catch {
+			return false;
+		}
+	};
+	if (what === 'look') return run(what, () => lookOnce(repo.id));
+	if (what === 'push') return run(what, () => push(repo.id, may));
 	if (what === 'commit') {
 		const message = String(said.message ?? '');
-		return run(what, () => commit(repo.id, user, message, doc ? [doc] : undefined));
+		return run(what, () => commit(repo.id, user, message, doc ? [doc] : undefined, may));
 	}
 	if (what !== 'pull') error(404, 'Not found');
 	if (said.at === undefined) return run(what, () => pull(repo.id, user));
@@ -210,13 +243,6 @@ export async function act(event: Event): Promise<Response> {
 			CHOICES.includes(c)
 		)
 	) as Record<string, Choice>;
-	const may = () => {
-		try {
-			return way(event).repo?.id === repo.id;
-		} catch {
-			return false;
-		}
-	};
 	return run(what, () => pull(repo.id, user, { at: String(said.at), choices, may }));
 }
 

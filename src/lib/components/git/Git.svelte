@@ -223,8 +223,14 @@
 								class="mt-2.5 text-[12.5px] leading-normal text-muted-foreground"
 								title={info.left.join('\n')}
 							>
-								{count(info.left.length, 'file')} with a dot at the start of the name
-								{info.left.length === 1 ? 'stays' : 'stay'} out.
+								{#if info.left.every((f) => /(^|\/)\./.test(f))}
+									{count(info.left.length, 'file')} with a dot at the start of the name
+									{info.left.length === 1 ? 'stays' : 'stay'} out.
+								{:else}
+									{count(info.left.length, 'file')}
+									{info.left.length === 1 ? 'stays' : 'stay'} out: a dot at the start of the name, or
+									too large for Git.
+								{/if}
 							</p>
 						{/if}
 					</section>

@@ -2,7 +2,7 @@
 // what it is there. Where both have changed the same thing, somebody has to choose.
 import { numbered } from '#lib/project.ts';
 import type { Choice, GitFile, GitPlace } from '#lib/git.ts';
-import { oidOf, put } from './objects.ts';
+import { oidOf, putAll } from './objects.ts';
 import { git } from './run.ts';
 import { type Item, same } from './tree.ts';
 
@@ -28,6 +28,8 @@ export type Conflict = GitPlace extends infer P
 	: never;
 
 export type Input = {
+	/** The document: another one may have the same place. */
+	doc: string;
 	base: Item[];
 	ours: Item[];
 	theirs: Item[];
@@ -49,11 +51,13 @@ export async function mergeText(
 	// longer than anything in the texts that looks like a mark
 	const runs = [base, ours, theirs].flatMap((t) => t.match(/^([<=>|])\1{6,}/gm) ?? []);
 	const size = Math.max(7, ...runs.map((r) => r.length + 1));
+	const all = [ours, base, theirs].map((text) => ({ oid: oidOf(text), bytes: () => text }));
+	await putAll(repo, all);
 	const { out } = await git(
 		[
 			...['merge-file', '-p', '--object-id', `--marker-size=${size}`],
 			...['-L', 'ours', '-L', 'base', '-L', 'theirs'],
-			...[ours, base, theirs].map((t) => put(repo, t))
+			...all.map((t) => t.oid)
 		],
 		{ repo, fine: (code) => code < 128 } // how many places there are
 	);
@@ -82,18 +86,12 @@ const AROUND = 3;
 /** Everything that can be merged is; `places` are those that need a choice, or had one. */
 export async function merge(
 	repo: string,
-	{ base, ours, theirs, oursOf, theirsOf, choices = {} }: Input
+	{ doc, base, ours, theirs, oursOf, theirsOf, choices = {} }: Input
 ): Promise<{ files: Merged[]; places: Conflict[] }> {
 	const files: Merged[] = [];
 	const extra: Merged[] = []; // under another name if theirs is taken
 	const places: Conflict[] = [];
-	const seen = new Map<string, number>();
-	const key = (...of: unknown[]) => {
-		const k = oidOf(JSON.stringify(of));
-		const n = seen.get(k) ?? 0;
-		seen.set(k, n + 1);
-		return `${k}.${n}`;
-	};
+	const key = (...of: unknown[]) => oidOf(JSON.stringify([doc, ...of]));
 	const chosen = (k: string) => (Object.hasOwn(choices, k) ? choices[k] : null);
 
 	/** Both have it, and it isn't the same. */
@@ -106,7 +104,9 @@ export async function merge(
 		if (b && same(b, o)) return as('theirs');
 		if (!b && !o.text?.trim() && o.text !== undefined) return as('theirs');
 		if (!b && !t.text?.trim() && t.text !== undefined) return as('ours');
-		if (o.text === undefined || t.text === undefined || (b && b.text === undefined)) {
+		const texts = [o, t, ...(b ? [b] : [])].map((f) => f.text);
+		// (Git takes something with a NUL in it for no text)
+		if (texts.some((x) => x === undefined || x.includes('\0'))) {
 			const k = key('file', o.path, o.oid, t.oid);
 			const choice = chosen(k);
 			places.push({
@@ -117,26 +117,34 @@ export async function merge(
 			if (choice === 'both') extra.push({ path, mode, theirs: t, is: 'theirs', style: t });
 			return;
 		}
-		const pieces = await mergeText(repo, b?.text ?? '', o.text, t.text);
+		const [mine, hers] = [o.text!, t.text!];
+		const pieces = await mergeText(repo, b?.text ?? '', mine, hers);
+		// The same twice in one file: they are counted, also how many there are. If somebody changes one
+		// of them, the choices for the others would otherwise slip to the next.
+		const keys = pieces.map((p) => ('text' in p ? '' : key('text', o.path, p.ours, p.theirs)));
+		const nth = (i: number) => {
+			const same = keys.flatMap((k, j) => (k === keys[i] ? [j] : []));
+			return same.length > 1 ? `${keys[i]}.${same.indexOf(i)}.${same.length}` : keys[i];
+		};
 		let [text, from] = ['', 0];
 		for (const [i, p] of pieces.entries()) {
 			if ('text' in p) {
 				text += p.text;
 				continue;
 			}
-			const k = key('text', o.path, p.ours, p.theirs);
+			const k = nth(i);
 			const choice = chosen(k);
 			const [prev, next] = [pieces[i - 1], pieces[i + 1]].map((q) =>
 				q && 'text' in q ? cut(q.text) : []
 			);
 			// (the piece is part of our text, after the one before it)
 			const anchor = p.ours || next.slice(0, 1).join('');
-			const found = o.text.indexOf(anchor.replace(/\n$/, ''), from);
+			const found = mine.indexOf(anchor.replace(/\n$/, ''), from);
 			const start = found < 0 ? from : found;
 			from = start + p.ours.length;
 			places.push({
 				...{ kind: 'text', key: k, path, choice, ours: p.ours, theirs: p.theirs },
-				line: o.text.slice(0, start).split('\n').length,
+				line: mine.slice(0, start).split('\n').length,
 				before: prev.slice(-AROUND).join(''),
 				after: next.slice(0, AROUND).join('')
 			});
@@ -144,7 +152,7 @@ export async function merge(
 			let take =
 				choice === 'both' ? ends(p.ours) + p.theirs : choice === 'theirs' ? p.theirs : p.ours;
 			// at the very end Git adds a line end that neither has
-			const whole = choice === 'theirs' || choice === 'both' ? t.text : o.text;
+			const whole = choice === 'theirs' || choice === 'both' ? hers : mine;
 			if (i === pieces.length - 1 && take && !whole.endsWith('\n')) take = take.replace(/\n$/, '');
 			text += take;
 		}

@@ -78,6 +78,7 @@ function load(id: string): Live {
 	return l;
 }
 
+export const isLoaded = (id: string) => live.has(id);
 /** Drops the copy in memory; the next use reads it from the database. */
 export function forget(id: string) {
 	clearTimeout(live.get(id)?.idle);

@@ -73,7 +73,7 @@ Run everything through `nix develop -c …`. Only bun, all dependencies are devD
 - Blobs are kept by three tables: `doc_blobs`, `releases` and `feedback`. `cleanBlobs()` and `reclaimBlob()` (`server/db.ts`) must know every one, or a blob is deleted, or handed to whoever knows its hash.
 - What the browser asks the server for past `api()` goes through `noted()` (`trail.ts`), so that feedback shows what failed.
 - The browser tests start with the tour already offered (`app-server.ts`).
-- Git's truth is the database (`repos.head`, `repos.remote`, `repo_docs.files`); the refs only keep `gc` from deleting. A renamed file is known by its id here, by `diff-tree -M` there.
+- Git's truth is the database (`repos.head`, `repos.remote`, `repo_points`: which document and which file is what in a commit); the refs only keep `gc` from deleting. A renamed file is known by its id here, and by `followed()` (`tree.ts`) there, which leaves open what it can't tell: a wrong guess would put a change into the wrong file.
 - A pull is worked out from a copy of the document and appended as an edit: what is typed meanwhile is merged by Yjs. The key of a place is made of its contents, so a choice still fits after somebody has written elsewhere.
 - Files whose name starts with a dot are never committed or pulled: a workflow in `.github` would run with the owner's rights.
 - `tests/git-server.ts` is a real `sshd`; `tests/git-random.test.ts` lets both sides change things at random (`SEED=`, `ROUNDS=`).

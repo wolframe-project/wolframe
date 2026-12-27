@@ -3,7 +3,7 @@
 import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { db } from '../db.ts';
-import { GIT_DIR } from './run.ts';
+import { GIT_DIR, stopIn } from './run.ts';
 
 export type Repo = {
 	id: string;
@@ -41,14 +41,15 @@ export type Kept = {
 	/** What Git would call the text as it is in the document, where that is something else. */
 	plain?: string;
 };
+/** A document in a commit. */
 export type Place = {
-	repo: string;
 	doc: string;
-	/** Its folder in `head`, '' = the top. Null: not committed yet. */
-	folder: string | null;
-	/** Its folder in the last commit that both sides have. */
-	there: string | null;
+	/** Its folder, '' = the top. */
+	folder: string;
 	files: Kept[];
+	/** Files of the document (their ids) that stay out: what has their name in the repository now is
+	 *  something that a document can't hold. */
+	out?: string[];
 };
 
 const COLUMNS =
@@ -75,25 +76,43 @@ export function setRepo(id: string, to: Partial<Omit<Repo, 'id'>>) {
 	]);
 }
 
-type Row = Omit<Place, 'files'> & { files: string };
-export const places = (repo: string): Place[] =>
-	db
-		.query<Row, [string]>('SELECT repo, doc, folder, there, files FROM repo_docs WHERE repo = ?')
-		.all(repo)
-		.map((r) => ({ ...r, files: JSON.parse(r.files) }));
-export function setPlace(p: Place) {
+/** What this commit has of each document. Null: that isn't known (any more). */
+export function placesAt(repo: string, commit: string | null): Place[] | null {
+	const row =
+		commit &&
+		db
+			.query<{ places: string }, [string, string]>(
+				'SELECT places FROM repo_points WHERE repo = ? AND id = ?'
+			)
+			.get(repo, commit);
+	return row ? JSON.parse(row.places) : null;
+}
+/** So many commits that weren't pushed are known; the oldest one always, it is where both sides meet. */
+const POINTS = 100;
+export function setPoint(repo: string, commit: string, places: Place[]) {
 	db.run(
-		`INSERT INTO repo_docs (repo, doc, folder, there, files) VALUES (?, ?, ?, ?, ?)
-		 ON CONFLICT (repo, doc) DO UPDATE SET folder = excluded.folder, there = excluded.there,
-		 files = excluded.files`,
-		[p.repo, p.doc, p.folder, p.there, JSON.stringify(p.files)]
+		`INSERT INTO repo_points (repo, id, n, places)
+		 VALUES (?1, ?2, (SELECT coalesce(max(n), 0) + 1 FROM repo_points WHERE repo = ?1), ?3)
+		 ON CONFLICT (repo, id) DO UPDATE SET places = excluded.places`,
+		[repo, commit, JSON.stringify(places)]
+	);
+	db.run(
+		`DELETE FROM repo_points WHERE repo = ?1
+		 AND n > (SELECT min(n) FROM repo_points WHERE repo = ?1)
+		 AND n <= (SELECT max(n) FROM repo_points WHERE repo = ?1) - ?2`,
+		[repo, POINTS]
 	);
 }
-export const dropPlace = (repo: string, doc: string) =>
-	db.run('DELETE FROM repo_docs WHERE repo = ? AND doc = ?', [repo, doc]);
+/** Both sides have this commit now: older ones aren't needed any more. */
+export const dropBefore = (repo: string, commit: string) =>
+	db.run(
+		`DELETE FROM repo_points WHERE repo = ?1
+		 AND n < (SELECT n FROM repo_points WHERE repo = ?1 AND id = ?2)`,
+		[repo, commit]
+	);
 /** Forgets what was committed: the copy here is lost, or was never there. */
 export function startOver(id: string) {
-	db.run('DELETE FROM repo_docs WHERE repo = ?', [id]);
+	db.run('DELETE FROM repo_points WHERE repo = ?', [id]);
 	setRepo(id, { head: null, remote: null, looked: null });
 }
 
@@ -102,12 +121,13 @@ export function dirOf(id: string) {
 	if (!/^[0-9a-f-]{36}$/.test(id)) throw new Error('Not a repository');
 	return join(GIT_DIR, id);
 }
-/** Disconnects it. The key goes, and what wasn't pushed. */
+/** Disconnects it. The key goes, and what wasn't pushed; what is running for it ends. */
 export function removeRepo(id: string) {
 	db.transaction(() => {
-		db.run('DELETE FROM repo_docs WHERE repo = ?', [id]);
+		db.run('DELETE FROM repo_points WHERE repo = ?', [id]);
 		db.run('DELETE FROM repos WHERE id = ?', [id]);
 	})();
+	stopIn(dirOf(id));
 	rmSync(dirOf(id), { recursive: true, force: true });
 }
 /** The document is gone for good. Its folder in a repository with others goes with the next commit. */

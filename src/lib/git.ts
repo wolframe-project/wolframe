@@ -47,7 +47,8 @@ export type GitState = {
 	docs: GitDoc[];
 	/** The title has changed: its folder moves with the next commit. */
 	title: boolean;
-	/** Files that aren't committed because their name starts with a dot. */
+	/** Files that aren't committed: their name starts with a dot, they are too large, or there is
+	 *  something else in the repository under their name. */
 	left: string[];
 	/** Commits that only one side has. */
 	ahead: number;
